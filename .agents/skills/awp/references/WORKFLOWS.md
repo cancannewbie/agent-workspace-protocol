@@ -1,0 +1,71 @@
+# AWP 八大工作流执行细则
+
+本文件配合 [协议正文](PROTOCOL.md) 与 [最小模板](../templates/minimal/)，约束 8 类常见指令的落地标准，确保不同智能体客户端输出一致、可复核的结果。
+
+## 1. 初始化项目 / 接入当前项目
+
+- 优先运行 `node ../scripts/init.mjs --target <目标根>`（如需把本 Skill 随项目分发，追加 `--copy-skill`）。无 Node.js 时按 [无损接入](INITIALIZE.md) 逐项排他创建。
+- 已有 `AGENTS.md` 必须原字节保留。若检测到其中缺少 `.awp/workspace.json`、`TASK.md`、`HANDOFF.md` 入口提示，主动输出以下单独合并建议供用户确认（不静默改写原文件）：
+
+```markdown
+## AWP 入口
+
+项目采用 AWP。先查看 [.awp/workspace.json](.awp/workspace.json)，接手任务时读取 [TASK](.awp/TASK.md) 与 [HANDOFF](.awp/HANDOFF.md)。
+涉及方向与阶段时读取 [PROJECT](.awp/PROJECT.md) 与 [PLAN](.awp/PLAN.md)。相关长期知识见 [记忆索引](.awp/memory/INDEX.md)。共享技能目录为 .agents/skills/。
+```
+
+## 2. 开始任务（AWP-002 / AWP-003）
+
+1. 先核对 `.awp/TASK.md` 与 `.awp/HANDOFF.md`：若上一任务状态为 `已完成` 且尚未归档，先运行 [archive.mjs](../scripts/archive.mjs) 将旧任务与交接快照移入 `.awp/archive/<TASK_ID>/`。
+2. 读取 `.awp/PROJECT.md` 与 `.awp/PLAN.md` 确认目标与非目标范围对齐；如新需求与已确认方向冲突，禁止静默改写方向文档，先记录待决事项并向用户确认。
+3. 分配唯一任务 ID（建议项目前缀，与规范号 `AWP-00x` 区分），将 `.awp/TASK.md` 状态设为 `进行中`，为每条验收条件写明可执行命令与预期输出/退出码。
+4. 同步更新 `.awp/HANDOFF.md` 的 `- 任务 ID：<ID>`，保证两文件 ID 严格一致。
+
+## 3. 保存进度（含共享记忆更新 · AWP-004）
+
+1. 在 `.awp/HANDOFF.md` 记录已完成动作、相关文件、已运行的验证命令与实测结果（无实测写`未验证`），以及一个可立即执行的下一步。
+2. 审视本轮是否产生了可复用的长期知识（架构决策、已验证的排障结论、长期工程约束）。若有：
+   - 优先写入 `.awp/memory/<topic>.md`（正文记录结论、依据与适用范围），或在结论简短时直接链接到既有规范文档；
+   - 在 `.awp/memory/INDEX.md` 新增索引条目，格式：`- [主题](相对路径) · 何时读取`。
+   - 严禁把一次性临时进度、未经验证的猜测或敏感凭据写入 `.awp/memory/`；过期条目须标明状态并链接替代结论。
+
+## 4. 交接任务（精简规范）
+
+- 目标是让下一位执行者不看聊天记录也能立即开工。严格保持 5 个核心字段：
+  - `- 任务 ID：<与 TASK.md 完全一致>`
+  - `- 实际进度与相关文件：<含工作树路径、改动文件及精简摘要>`
+  - `- 验证及结果：<命令 + stdout/stderr/退出码；未跑的明确标未验证>`
+  - `- 未完成项及阻塞：<未完项与解除条件，无则写无>`
+  - `- 下一步：<单个清晰、可直接执行的动作>`
+- 链接规范：只使用标准相对路径（如 `[report.mjs](../report.mjs)`），禁止带行号后缀（如 `report.mjs:4-6` 会导致断链）；禁止擅自创建 `work/`、`outputs/` 等非协议约定的附加目录。
+
+## 5. 继续任务
+
+1. 依次读取 `AGENTS.md`、`.awp/workspace.json`、`.awp/TASK.md`、`.awp/HANDOFF.md`，核对 `TASK.md` 与 `HANDOFF.md` 任务 ID 是否一致。
+2. 若任务 ID 不一致，**暂停写入任务状态**，先向用户报告两个来源的冲突内容；若交接描述与工作树实际文件或测试结果不符，以可复核的工作树实测为准并记录偏差。
+3. 确认状态与前提无误后，从 `HANDOFF.md` 的「下一步」继续执行。
+
+## 6. 验收任务与归档（AWP-006 / AWP-003）
+
+1. 逐项独立复跑 `.awp/TASK.md` 中的全部验收命令，确认输出、stderr 与退出码均符合预期。
+2. 在 `.awp/HANDOFF.md` 记录实测依据（日期、运行环境、命令与实测输出）。
+3. 全部必需验收项通过后，将 `.awp/TASK.md` 状态改为 `已完成`。
+4. 如需立即归档并回到空闲态以便后续开启新任务，运行：
+   - 仅保存快照：`node ../scripts/archive.mjs --target <项目根>`
+   - 保存快照并重置为核心空闲态（`ID：无`）：`node ../scripts/archive.mjs --target <项目根> --reset`
+
+## 7. 检查项目
+
+运行 `node ../scripts/check.mjs --target <项目根>`（或 `node ../scripts/cli.mjs check --target <项目根>`，无脚本时按同等清单手工核查）：
+1. 7 个核心文件与 `.agents/skills/` 目录存在、类型正确、无符号链接/重解析点，且**磁盘实际文件名大小写与协议完全一致**（防止在 Windows/macOS 下隐藏的大小写偏差迁移至 Linux 后失效）；
+2. `.awp/workspace.json` 可解析且满足 `protocol === "awp"`、`protocolVersion === "0.1.0"`、`projectId` 匹配 `^[a-z0-9]+(?:-[a-z0-9]+)*$`；
+3. 核心文件使用 UTF-8 无 BOM 编码；
+4. `.awp/TASK.md` 与 `.awp/HANDOFF.md` 的任务 ID 严格一致，状态合法；
+5. 根 `AGENTS.md` 是否包含 AWP 入口提示（缺失仅作警告提示）；
+6. 全项目所有 Markdown 文件（代码块外）的相对链接均可解析到真实目标，且目标大小写与磁盘一致。
+
+## 8. 跨机器与无 Node.js 环境安装（AWP-005）
+
+- 技能发现遵循“项目内 `.agents/skills/` > 机器级全局目录 > 显式路径/便携包”三层优先级。
+- 任意在线或离线机器可通过 [install.sh](../scripts/install.sh)（macOS/Linux）或 [install.ps1](../scripts/install.ps1)（Windows）安装；未安装 Node.js 时会自动降级为纯 Shell / PowerShell 复制。
+- 通过 `node ../scripts/cli.mjs bundle --out <目录>` 可导出不依赖源仓库的独立便携包；通过 `node ../scripts/cli.mjs doctor` 可核验本机全局副本是否与源包一致。

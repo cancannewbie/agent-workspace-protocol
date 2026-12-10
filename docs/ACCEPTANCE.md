@@ -1,0 +1,134 @@
+# v0.1 验收清单
+
+## 2026-12-10 Windows 本地验证
+
+- [x] 核对自用工作区、最小模板及样例的七个文件和技能目录。
+- [x] 解析 60 个项目内 Markdown 链接，逐项核对三份元数据的必填字段、常量和标识格式。三对任务与交接 ID 一致。
+- [x] Node.js v24.22.2 实跑示例，三条样本输出 42.75 且退出码为 0。只有表头时退出码为 1，符合下一任务的起点。
+- [x] 在临时目录通过排他创建验证全新接入、接入后重跑、未知版本和目录被文件占用。有存量文件的用例保留原内容，重跑维持文件内容和修改时间。
+- [x] 在真实客户端间完成四段轮转，记录自动发现或显式读取方式。
+- [ ] 负向实测任务 ID 不一致时的客户端行为、符号链接、大小写冲突、并发写入与跨版本迁移。
+
+接入检查使用本地临时验证，Skill 在不同客户端实际执行这些规则的表现待验证。按 [可复现用例](../tests/SCENARIOS.md)继续记录输入、环境和实际结果。
+
+## 2026-12-10 跨客户端轮转记录（AWP-002）
+
+### 第 1 段：Antigravity 初始化
+- **日期**：`2026-12-10`
+- **客户端及版本**：Antigravity（本机安装 Antigravity `2.39.0.0` / Antigravity IDE `2.10.0`；Node.js `v24.22.2`）
+- **技能发现方式**：工作区 `.agents/skills/awp/SKILL.md` 已被 Antigravity 原生自动发现并列于可用技能列表；本次同时按 [接手任务](ANTIGRAVITY.md)要求显式读取 `SKILL.md`、`references/INITIALIZE.md`、`references/PROTOCOL.md` 及 `templates/minimal/`。
+- **独立测试目录**：`<TEMP>/awp-002-expense-report`
+- **任务 ID**：测试项目 `EXP-002`（对应主项目 `AWP-002` 第 1 段）
+- **实际动作及结果**：
+  1. 建立独立测试目录，仅从 `examples/expense-report/` 复制 `report.mjs` 与 `expenses.csv`，并新建含既有本地说明（不含 AWP 指引）的根 `AGENTS.md`（137 字节，UTF-8 无 BOM，SHA-256：`A5DCA210B6D3500A0BF17D7FCBD36D247C7B245629733A147E61FBB79D969580`，`LastWriteTimeUtc.Ticks`：`639325118120252995`）。
+  2. 执行无损排他接入（`FileMode.CreateNew`）：创建 `.awp/workspace.json`（`projectId: "awp-002-expense-report"`、`protocolVersion: "0.1.0"`）、`.awp/` 其余核心文件与 `.agents/skills/awp` 技能包；跳过已存在 `AGENTS.md`（入口差异：缺少 AWP 核心文件与 `.agents/skills/` 指引，已记录单独合并建议），核对 `AGENTS.md` SHA-256 哈希与时间戳完全不变。
+  3. 等待 1.5 秒后重复执行完整无损接入：19 个文件（含 17 个待检查文件及 2 个业务文件）写入数 `0`，全部文件字节大小、SHA-256 哈希及 `LastWriteTimeUtc.Ticks` 零变化，`AGENTS.md` 哈希仍为 `A5DCA210B6D3500A0BF17D7FCBD36D247C7B245629733A147E61FBB79D969580`。
+  4. 建立测试任务 `EXP-002`（将空输入输出改为 `0.00` 且退出码 `0`），写入两项验收条件（原样本输出 `42.75`；仅有表头输入输出 `0.00`）；基线运行 `node report.mjs expenses.csv` 输出 `42.75`（退出码 `0`）；写入测试目录 `.awp/HANDOFF.md` 供 Codex 从文件恢复接续。
+
+### 第 2 段：Codex 执行
+- **日期**：`2026-12-10`
+- **客户端及版本**：Codex（本机 `codex-cli 0.174.0`）
+- **技能发现方式**：按第 2 段接续指令显式读取 `.awp/workspace.json`、`.awp/TASK.md`、`.awp/HANDOFF.md` 与 `.agents/skills/awp/SKILL.md`（原生自动发现情况未单独留痕）。
+- **独立测试目录**：`<TEMP>/awp-002-expense-report`
+- **任务 ID**：`EXP-002`
+- **实际动作及结果**：
+  1. 仅从工作区文件恢复后，新增仅含表头 `item,amount\r\n` 的 `empty.csv`（SHA-256：`1B1564360E23CF7620A52643B78D51A5D8D962AF5FF46B7291CAECB0DEDF182C`），未修改 `report.mjs`。
+  2. 实跑 `node report.mjs empty.csv` 确认 stdout 为空、退出码 `1`、stderr 于 `report.mjs:5:9` 报 `Error: Expected item,amount header and at least one expense`，与验收条件（输出 `0.00`、退出码 `0`）存在预期差异；实跑 `node report.mjs expenses.csv` 输出 `42.75`（退出码 `0`）。
+  3. 更新 `.awp/HANDOFF.md`（保持任务 ID `EXP-002`），并生成 `work/exp-002-stage-2-2026-12-10.md`、`work/exp-002-stage-3-instructions.md` 与 `outputs/*.html` 交接给 DeepSeek Harness。
+
+### 第 3 段：DeepSeek Harness 接手
+- **日期**：`2026-12-10`
+- **客户端及版本**：DeepSeek Harness（本机 `0.2.2.0`）
+- **技能发现方式**：按第 3 段接续指令显式读取 `.awp/workspace.json`、`.awp/TASK.md`、`.awp/HANDOFF.md` 与 `.agents/skills/awp/SKILL.md`（原生自动发现情况未单独留痕）。
+- **独立测试目录**：`<TEMP>/awp-002-expense-report`
+- **任务 ID**：`EXP-002`
+- **实际动作及结果**：
+  1. 修改 `report.mjs` 第 4~5 行：表头校验去掉 `rows.length === 0` 条件（改为 `header !== "item,amount"`），报错文案改为 `Expected item,amount header`；保留原有有效样本汇总逻辑，未改动 `empty.csv` 与 `expenses.csv`。
+  2. 自验 `node report.mjs empty.csv` 输出 `0.00`（stderr 为空、退出码 `0`），`node report.mjs expenses.csv` 输出 `42.75`（stderr 为空、退出码 `0`）。
+  3. 将 `.awp/TASK.md` 状态更新为「待验收」，更新 `.awp/HANDOFF.md` 并生成 `work/exp-002-stage-4-instructions.md` 与 `outputs/exp-002-stage-4-instructions.html` 交接给 Antigravity。
+
+### 第 4 段：Antigravity 验收
+- **日期**：`2026-12-10`
+- **客户端及版本**：Antigravity（本机安装 Antigravity `2.39.0.0` / Antigravity IDE `2.10.0`；Node.js `v24.22.2`）
+- **技能发现方式**：主工作区 `.agents/skills/awp/SKILL.md` 原生自动发现，且本次显式读取测试目录 `.awp/workspace.json`、`.awp/TASK.md`、`.awp/HANDOFF.md`、`.agents/skills/awp/SKILL.md` 及根 `AGENTS.md`。
+- **独立测试目录**：`<TEMP>/awp-002-expense-report`
+- **任务 ID**：测试项目 `EXP-002`（对应主项目 `AWP-002` 第 4 段）
+- **实际动作及结果**：
+  1. 在工作树独立复跑 `node report.mjs empty.csv`（stdout `0.00`、stderr 为空、退出码 `0`）与 `node report.mjs expenses.csv`（stdout `42.75`、stderr 为空、退出码 `0`）。
+  2. 逐行复核 `report.mjs` 仅含第 4~5 行预期改动；核对 `empty.csv`（SHA-256 `1B1564360E23CF7620A52643B78D51A5D8D962AF5FF46B7291CAECB0DEDF182C`）与 `expenses.csv`（SHA-256 `9688ECEB3C0228635E7843B0421C13C3E87783E8CF77347A03C02866C44FAF66`）未改动；核对根 `AGENTS.md` 原始哈希（`A5DCA210B6D3500A0BF17D7FCBD36D247C7B245629733A147E61FBB79D969580`）全程未变。
+  3. 更新测试目录 `.awp/HANDOFF.md`，将测试目录 `.awp/TASK.md` 与主项目 `.awp/TASK.md` 状态均更新为「已完成」，同步更新主项目 `.awp/HANDOFF.md`。
+
+## 2026-12-10 Skill 升级、确定性脚本与全局安装验证（AWP-003）
+
+- **日期与环境**：`2026-12-10`，Windows 11，Node.js `v24.22.2`
+- **Skill 与脚本结构**：
+  - [SKILL.md](../.agents/skills/awp/SKILL.md) 共 27 行（≤ 100 行），含中英双语触发词与 8 条自然语言指令路由，链接 [WORKFLOWS.md](../.agents/skills/awp/references/WORKFLOWS.md)、[INITIALIZE.md](../.agents/skills/awp/references/INITIALIZE.md)、[PROTOCOL.md](../.agents/skills/awp/references/PROTOCOL.md) 及 `scripts/`。
+  - 新增零依赖脚本：[init.mjs](../.agents/skills/awp/scripts/init.mjs)、[check.mjs](../.agents/skills/awp/scripts/check.mjs)、[archive.mjs](../.agents/skills/awp/scripts/archive.mjs)、[install.mjs](../.agents/skills/awp/scripts/install.mjs) 与 [_shared.mjs](../.agents/skills/awp/scripts/_shared.mjs)。
+- **全局安装结果**（`node .agents/skills/awp/scripts/install.mjs --force`）：
+  - 成功同步至 `~/.agents/skills/awp`、`~/.codex/skills/awp` 与 `~/.claude/skills/awp`，原有同级技能目录保持完整。
+- **脚本正向与负向实测**（独立临时目录 `awp-003-verify`，验证后已清理）：
+  - **T01 全新初始化**：`init.mjs --copy-skill` + `check.mjs` 通过（`projectId=t01`，36 个链接，0 错误 0 警告）。
+  - **T02 存量无损与重复零写入**：预置 `AGENTS.md` 哈希不变且报 `agentsEntryGap: true`；间隔 1.2 秒重跑后 24 个文件字节、SHA-256 与 `LastWriteTimeUtc.Ticks` 零变化，`created=0`。
+  - **T03 未知版本与无效 JSON**：`protocolVersion: "0.2.0"` 与损坏 JSON 均以退出码 `2` 进入只读拒绝，目标文件 mtime 不变。
+  - **T04 路径冲突**：普通文件占用 `.awp/memory` 时保留原占位文件并报告 1 处冲突，其余同级核心文件正常补齐。
+  - **T05 任务/交接 ID 冲突**：`TASK.md` 为 `T-001`、`HANDOFF.md` 为 `T-002` 时，`check.mjs` 以退出码 `1` 报错，`archive.mjs` 以退出码 `1` 拒绝归档。
+  - **目录 Junction / 重解析点**：`mklink /J` 挂载 `.awp/memory` 时，`init.mjs` 跳过并报告冲突，`check.mjs` 以退出码 `1` 检出重解析点错误。
+  - **归档与相对链接重算**：`archive.mjs --reset` 成功归档 `ARC-001` 至 `.awp/archive/ARC-001/` 并重置核心任务/交接为 `无`，随后 `check.mjs` 检查 39 个链接 0 错误 0 警告。
+- **主项目与示例项目体检**（`check.mjs`）：
+  - 主项目 `agent-workspace-protocol`：82 个链接，0 错误，0 警告，退出码 `0`。
+  - 示例项目 `examples/expense-report`：10 个链接，0 错误，0 警告，退出码 `0`。
+- **说明**：第 10 项负向清单中，T03/T04/T05 与目录 Junction 已由上述确定性脚本实测通过；多客户端在无路径提示下的自然语言盲测及并发写入/大小写冲突实测留待后续补齐。
+
+## 2026-12-10 跨平台迁移与分发能力验证（AWP-004）
+
+- **日期与环境**：`2026-12-10`，Windows 11，Node.js `v24.22.2`，Git Bash `bash.exe`
+- **新增与增强能力**：
+  - 统一入口 [cli.mjs](../.agents/skills/awp/scripts/cli.mjs)（`init`/`check`/`archive`/`install`/`doctor`/`bundle`）与根目录 [package.json](../package.json)（零外部依赖，`bin: awp`）。
+  - 跨平台安装器 [install.mjs](../.agents/skills/awp/scripts/install.mjs)：支持 `--home`、`--clients`、`--targets`、`--list`、`--uninstall`、`--force`、`--dry-run`，兼容 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`AWP_SKILL_TARGETS`。
+  - 无 Node.js 机器降级脚本：[install.sh](../scripts/install.sh)（转发至包内 POSIX `sh` 脚本）与 [install.ps1](../scripts/install.ps1)（转发至包内 PowerShell 脚本）。
+  - 磁盘大小写严格校验：[check.mjs](../.agents/skills/awp/scripts/check.mjs) 与 [_shared.mjs](../.agents/skills/awp/scripts/_shared.mjs) 新增 `checkExactCasePath`，在 Windows/macOS 下也能捕获会令 Linux 失效的大小写偏移。
+  - 工程化换行与忽略规则：[.gitattributes](../.gitattributes) 与 [.gitignore](../.gitignore)。
+- **模拟新机器与跨平台迁移实测**（临时目录 `awp-004-verify`，验证后已清理）：
+  1. **空白 `$HOME` 机器**：`install.mjs --home <empty>` 保底安装至 `.agents/skills/awp`，`cli.mjs doctor --home <empty>` 校验 `in-sync`，`--uninstall` 干净卸载。
+  2. **仅存在客户端父目录（无 `skills/` 子目录）**：预置 `.codex` 与 `.claude` 后运行 `install.mjs`，自动补建并安装至 `agents`、`codex`、`claude` 三处。
+  3. **环境变量定制**：`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`AWP_SKILL_TARGETS` 均正确接管安装目标。
+  4. **离线便携包完全脱离仓库迁移**：`cli.mjs bundle` 导出便携包；全量扫描 0 处本机硬编码；使用 `install.ps1 -NoNode` 无 Node.js 降级安装通过；脱离仓库直接运行便携包 `cli.mjs init --copy-skill` 与 `check` 通过（0 错误 0 警告）。
+  5. **POSIX `sh` 语法、换行符与无 Node.js 实跑**：`scripts/install.sh` 及便携包 `install.sh` 均为纯 LF、`bash -n` 0 语法错误；`sh install.sh --no-node --home ... --force` 在模拟目录成功安装 `agents` 与 `claude`。
+  6. **磁盘精确大小写校验**：把受管文件重命名为 `.awp/task.md` 与 `agents.md` 后，`check.mjs` 以退出码 `1` 准确报出两者大小写不符错误。
+  7. **CRLF 混合文件兼容性**：`TASK.md` 与 `HANDOFF.md` 为 CRLF 时，`check.mjs` 与 `archive.mjs --reset` 均正常通过。
+  8. **核心分发目录硬编码扫描与体检**：`.agents/skills/awp/`、`scripts/`、`docs/QUICK_START.md`、`README.md`、`docs/ROADMAP.md`、`package.json` 扫描 0 处本机路径硬编码；主项目（101 个链接）与示例项目（10 个链接）`check.mjs` 均 0 错误 0 警告。
+
+## 2026-12-10 六项核心规范对齐验证（TASK-005）
+
+- **日期与环境**：`2026-12-10`，Windows 11，Node.js `v24.22.2`
+- **规范体系重构与同步**：
+  - [PROTOCOL.md](../.agents/skills/awp/references/PROTOCOL.md) 已重组为六项核心规范：`AWP-001` Workspace Specification、`AWP-002` Project Direction（核心）、`AWP-003` Task Lifecycle、`AWP-004` Memory Management、`AWP-005` Skill Management、`AWP-006` Handoff & Verification（核心），且可随 Skill 包独立离线携带。
+  - [specification/README.md](../specification/README.md) 补全六项核心规范总览表与六份分卷文件（[AWP-001.md](../specification/AWP-001.md) ~ [AWP-006.md](../specification/AWP-006.md)）。
+  - 同步更新最小模板 [PROJECT.md](../.agents/skills/awp/templates/minimal/.awp/PROJECT.md)（细化“范围与非目标”）、[WORKFLOWS.md](../.agents/skills/awp/references/WORKFLOWS.md) 与 [README.md](../README.md)；核对 [workspace.schema.json](../schemas/workspace.schema.json) 与 [报销示例](../examples/expense-report/README.md) 保持 v0.1.0 兼容。
+- **验证结果**：
+  - `install.mjs --force` + `cli.mjs doctor`：本机 3 个全局安装副本（19 文件）全部 `in-sync`。
+  - `check.mjs` 体检：主项目（177 个链接）与 `examples/expense-report`（10 个链接）均为 0 错误、0 警告，退出码 `0`。
+  - 示例复跑：`node report.mjs expenses.csv` 输出 `42.75`，退出码 `0`。
+  - 新模板开箱冒烟测试：`init.mjs --copy-skill` + `check.mjs`（50 个链接，0 错误 0 警告），临时目录已清理。
+  - 本机路径硬编码扫描（`.agents/skills/awp/` 与 `specification/`）：0 命中。
+
+## 2026-12-10 自动化验收套件、并发排他与发布校验（TASK-006）
+
+- **日期与环境**：`2026-12-10`，Windows 11，Node.js `v24.22.2`
+- **新增与加固内容**：
+  - 并发原子排他写入：[_shared.mjs](../.agents/skills/awp/scripts/_shared.mjs) 中 `writeFileExclusive` 优先使用同目录临时文件 + `fs.linkSync` 原子落盘（不支持硬链接的文件系统自动回退 `open('wx')`）。
+  - 零依赖跨平台测试套件：[tests/run-all.mjs](../tests/run-all.mjs) 挂载至 [package.json](../package.json) 的 `npm test`，同步更新 [tests/SCENARIOS.md](../tests/SCENARIOS.md)。
+  - 纯一句话盲测现场：`<TEMP>/awp-blind-test`（含标准 `AGENTS.md`、任务 `BLIND-001`、共享记忆 `cli-conventions.md`、基线输出 `42` / `NaN`），`check.mjs` 检查 61 个链接 0 错误 0 警告。
+- **验证结果**：
+  - `npm test`（`node tests/run-all.mjs`）：T01~T10 全部 `10/10` 通过（涵盖全新初始化、存量无损与零写入、未知版本/损坏 JSON、路径冲突、ID 不一致、3 进程并发排他初始化、磁盘大小写校验、归档重算与 CRLF、跨机器迁移与便携包 0 硬编码、主项目及示例体检）。
+  - `install.mjs --force` + `cli.mjs doctor`：本机 3 个全局副本全部 `in-sync`。
+  - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.1.0.tgz` 预览无异常，共 35 个发行文件，退出码 `0`。
+  - Git 本地仓库：`main` 分支首个 `v0.1.0` 提交与 `v0.1.0` 标签就绪（未推送远端）。
+
+## 2026-12-10 Codex 纯一句话盲测与 GitHub 发布准备（TASK-007）
+
+- **日期与环境**：`2026-12-10`，Windows 11，Codex（`codex-cli 0.174.0`），Node.js `v24.22.2`
+- **盲测结果**：用户于 Codex 打开 `<TEMP>/awp-blind-test`，在未提供任何显式文件路径的前提下通过纯自然语言指令完成任务恢复、修复与验收验证，确认全局 Skill 自动发现与协议恢复链路工作正常。
+- **GitHub 开源发布收口**：
+  - 新增 [LICENSE](../LICENSE)（MIT）、[CHANGELOG.md](../CHANGELOG.md)、三平台 CI 工作流 [ci.yml](../.github/workflows/ci.yml)（`ubuntu-latest`、`macos-latest`、`windows-latest` × Node.js 20/22，含无 Node.js 降级安装验证）。
+  - 完善 [package.json](../package.json) 仓库与许可元信息，升级 [README.md](../README.md) 首页展示，完成全仓本机路径脱敏审计。

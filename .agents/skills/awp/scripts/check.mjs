@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import {
+  PROTOCOL_NAME,
+  PROTOCOL_VERSION,
+  PROJECT_ID_RE,
+  VALID_TASK_STATES,
+  checkExactCasePath,
+  hasAwpEntryHints,
+  isExternalOrAnchorLink,
+  lstatSafe,
+  parseArgs,
+  parseTaskAndHandoff,
+  readFileBufferChecked,
+  scanMarkdownLinks,
+  walkFilesNoFollow,
+} from "./_shared.mjs";
+
+function main() {
+  const { opts } = parseArgs(process.argv.slice(2), new Set(["target"]));
+  const targetRoot = path.resolve(opts.target || process.cwd());
+
+  const errors = [];
+  const warnings = [];
+  const info = { target: targetRoot, projectId: null, taskId: null, taskState: null, handoffId: null, checkedLinks: 0 };
+  const dirCache = new Map();
+
+  if (!fs.existsSync(targetRoot)) {
+    console.error(`ERROR: 目录不存在: ${targetRoot}`);
+    process.exit(1);
+  }
+
+  const requiredDirs = [".awp", ".awp/memory", ".agents", ".agents/skills"];
+  for (const rel of requiredDirs) {
+    const stat = lstatSafe(path.join(targetRoot, rel));
+    if (!stat) {
+      errors.push(`缺少目录: ${rel}`);
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      errors.push(`受管目录为符号链接/重解析点: ${rel}`);
+      continue;
+    }
+    if (!stat.isDirectory()) {
+      errors.push(`路径形态冲突（应为目录）: ${rel}`);
+      continue;
+    }
+    const caseRes = checkExactCasePath(targetRoot, rel, dirCache);
+    if (caseRes.exists && !caseRes.ok) {
+      errors.push(`受管目录大小写不符（迁移至大小写敏感系统如 Linux 将失效）: 期望 "${rel}"，实际 "${caseRes.actualRel}"`);
+    }
+  }
+
+  const coreFiles = [
+    "AGENTS.md",
+    ".awp/workspace.json",
+    ".awp/PROJECT.md",
+    ".awp/PLAN.md",
+    ".awp/TASK.md",
+    ".awp/HANDOFF.md",
+    ".awp/memory/INDEX.md",
+  ];
+  const fileContents = {};
+  for (const rel of coreFiles) {
+    const fullPath = path.join(targetRoot, rel);
+    const stat = lstatSafe(fullPath);
+    if (!stat) {
+      errors.push(`缺少核心文件: ${rel}`);
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      errors.push(`受管文件为符号链接/重解析点: ${rel}`);
+      continue;
+    }
+    if (!stat.isFile()) {
+      errors.push(`路径形态冲突（应为文件）: ${rel}`);
+      continue;
+    }
+    const caseRes = checkExactCasePath(targetRoot, rel, dirCache);
+    if (caseRes.exists && !caseRes.ok) {
+      errors.push(`核心文件大小写不符（迁移至大小写敏感系统如 Linux 将失效）: 期望 "${rel}"，实际 "${caseRes.actualRel}"`);
+    }
+    const read = readFileBufferChecked(fullPath);
+    if (read.bom) {
+      warnings.push(`文件包含 UTF-8 BOM（协议建议 UTF-8 无 BOM）: ${rel}`);
+    }
+    fileContents[rel] = read.text;
+  }
+
+  if (fileContents[".awp/workspace.json"]) {
+    try {
+      const ws = JSON.parse(fileContents[".awp/workspace.json"]);
+      if (ws.protocol !== PROTOCOL_NAME) {
+        errors.push(`workspace.json protocol 应为 "${PROTOCOL_NAME}"，实际为 "${String(ws.protocol)}"`);
+      }
+      if (ws.protocolVersion !== PROTOCOL_VERSION) {
+        errors.push(`workspace.json protocolVersion 应为 "${PROTOCOL_VERSION}"，实际为 "${String(ws.protocolVersion)}"`);
+      }
+      if (typeof ws.projectId !== "string" || !PROJECT_ID_RE.test(ws.projectId)) {
+        errors.push(`workspace.json projectId 格式无效: "${String(ws.projectId)}"`);
+      } else {
+        info.projectId = ws.projectId;
+      }
+    } catch (err) {
+      errors.push(`workspace.json 不是合法 JSON: ${err.message}`);
+    }
+  }
+
+  if (fileContents["AGENTS.md"] && !hasAwpEntryHints(fileContents["AGENTS.md"])) {
+    warnings.push("根 AGENTS.md 缺少 AWP 入口引用（.awp/workspace.json、TASK.md、HANDOFF.md）");
+  }
+
+  if (fileContents[".awp/TASK.md"] && fileContents[".awp/HANDOFF.md"]) {
+    const parsed = parseTaskAndHandoff(fileContents[".awp/TASK.md"], fileContents[".awp/HANDOFF.md"]);
+    info.taskId = parsed.taskId;
+    info.taskState = parsed.taskState;
+    info.handoffId = parsed.handoffId;
+
+    if (!parsed.taskId) errors.push(".awp/TASK.md 缺少 '- ID：...' 字段");
+    if (!parsed.taskState) {
+      errors.push(".awp/TASK.md 缺少 '- 状态：...' 字段");
+    } else if (!VALID_TASK_STATES.has(parsed.taskState)) {
+      errors.push(`.awp/TASK.md 状态无效: "${parsed.taskState}"`);
+    }
+    if (!parsed.handoffId) errors.push(".awp/HANDOFF.md 缺少 '- 任务 ID：...' 字段");
+    if (parsed.taskId && parsed.handoffId && parsed.taskId !== parsed.handoffId) {
+      errors.push(`任务与交接 ID 不一致: TASK="${parsed.taskId}" vs HANDOFF="${parsed.handoffId}"`);
+    }
+    if (parsed.taskState === "无" && (parsed.taskId !== "无" || parsed.handoffId !== "无")) {
+      errors.push(`空闲状态下 TASK/HANDOFF ID 应均为 "无"（当前 TASK="${parsed.taskId}", HANDOFF="${parsed.handoffId}"）`);
+    }
+  }
+
+  // 全量检查 Markdown 相对链接、跨平台大小写与工作区内的符号链接
+  const { files, symlinks } = walkFilesNoFollow(targetRoot);
+  for (const sym of symlinks) {
+    const rel = path.relative(targetRoot, sym).split(path.sep).join("/");
+    if (rel.startsWith(".awp") || rel.startsWith(".agents") || rel === "AGENTS.md") {
+      errors.push(`受管路径存在符号链接/重解析点: ${rel}`);
+    }
+  }
+
+  for (const mdPath of files.filter((f) => f.toLowerCase().endsWith(".md"))) {
+    const relMd = path.relative(targetRoot, mdPath).split(path.sep).join("/");
+    const text = readFileBufferChecked(mdPath).text;
+    scanMarkdownLinks(text, (target) => {
+      if (isExternalOrAnchorLink(target)) return target;
+      const hashIdx = target.indexOf("#");
+      const filePart = hashIdx === -1 ? target : target.slice(0, hashIdx);
+      if (!filePart) return target;
+      info.checkedLinks++;
+      const resolved = path.resolve(path.dirname(mdPath), filePart);
+      if (!fs.existsSync(resolved)) {
+        errors.push(`Markdown 断链: ${relMd} -> ${target}`);
+        return target;
+      }
+      const relFromRoot = path.relative(targetRoot, resolved).split(path.sep).join("/");
+      if (relFromRoot && !relFromRoot.startsWith("..") && !path.isAbsolute(relFromRoot)) {
+        const caseRes = checkExactCasePath(targetRoot, relFromRoot, dirCache);
+        if (caseRes.exists && !caseRes.ok) {
+          errors.push(`Markdown 链接大小写不符（迁移至大小写敏感系统如 Linux 将失效）: ${relMd} -> ${target} (磁盘实际: ${caseRes.actualRel})`);
+        }
+      }
+      return target;
+    });
+  }
+
+  const ok = errors.length === 0;
+  if (opts.json) {
+    console.log(JSON.stringify({ ok, info, errors, warnings }, null, 2));
+  } else {
+    console.log(`AWP 体检: ${targetRoot}`);
+    console.log(`- projectId=${info.projectId || "未知"}, taskId=${info.taskId || "未知"} (${info.taskState || "未知"}), handoffId=${info.handoffId || "未知"}, links=${info.checkedLinks}`);
+    console.log(`- 错误 (${errors.length}), 警告 (${warnings.length})`);
+    for (const e of errors) console.log(`  [ERROR] ${e}`);
+    for (const w of warnings) console.log(`  [WARN]  ${w}`);
+  }
+
+  process.exit(ok ? 0 : 1);
+}
+
+main();

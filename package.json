@@ -1,0 +1,52 @@
+{
+  "name": "agent-workspace-protocol",
+  "version": "0.1.0",
+  "description": "File-based Agent Workspace Protocol (.awp/) for sharing project direction, tasks, memory, skills, and handoffs across coding agents.",
+  "license": "MIT",
+  "author": "cancannewbie",
+  "homepage": "https://github.com/cancannewbie/agent-workspace-protocol#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cancannewbie/agent-workspace-protocol.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cancannewbie/agent-workspace-protocol/issues"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "coding-agent",
+    "workspace",
+    "protocol",
+    "handoff",
+    "skill",
+    "awp",
+    "codex",
+    "claude",
+    "antigravity"
+  ],
+  "type": "module",
+  "private": false,
+  "bin": {
+    "awp": "./.agents/skills/awp/scripts/cli.mjs"
+  },
+  "files": [
+    ".agents/skills/awp/",
+    "schemas/",
+    "scripts/",
+    "specification/",
+    "docs/",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node tests/run-all.mjs",
+    "awp:install": "node .agents/skills/awp/scripts/install.mjs --force",
+    "awp:check": "node .agents/skills/awp/scripts/check.mjs --target .",
+    "awp:doctor": "node .agents/skills/awp/scripts/cli.mjs doctor"
+  }
+}

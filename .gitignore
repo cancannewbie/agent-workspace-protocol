@@ -1,0 +1,5 @@
+dist/
+awp-portable/
+*.tgz
+.DS_Store
+Thumbs.db
