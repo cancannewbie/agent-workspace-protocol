@@ -14,6 +14,7 @@ const INIT_JS = path.join(SCRIPTS_DIR, "init.mjs");
 const CHECK_JS = path.join(SCRIPTS_DIR, "check.mjs");
 const ARCHIVE_JS = path.join(SCRIPTS_DIR, "archive.mjs");
 const INSTALL_JS = path.join(SCRIPTS_DIR, "install.mjs");
+const SKILL_JS = path.join(SCRIPTS_DIR, "skill.mjs");
 const CLI_JS = path.join(SCRIPTS_DIR, "cli.mjs");
 
 function runNode(scriptPath, args = [], opts = {}) {
@@ -306,6 +307,117 @@ async function main() {
     const expRun = runNode(path.join(expDir, "report.mjs"), ["expenses.csv"], { cwd: expDir });
     assert.equal(expRun.status, 0);
     assert.equal(expRun.stdout.trim(), "42.75");
+  });
+
+  // T11 自定义技能全生命周期管理
+  test("T11 自定义技能全生命周期管理", () => {
+    const skillsRoot = path.join(tmpRoot, "my-skills");
+    fs.mkdirSync(skillsRoot);
+
+    // 1. new 创建与防重复覆盖
+    const newRes = runNode(SKILL_JS, ["new", "my-custom-skill", "--source", skillsRoot, "--with-scripts", "--json"]);
+    assert.equal(newRes.status, 0, newRes.stderr);
+    const dupRes = runNode(SKILL_JS, ["new", "my-custom-skill", "--source", skillsRoot]);
+    assert.equal(dupRes.status, 1);
+
+    // 2. check 正向与负向（name 不匹配 + 断链）
+    const chkPass = JSON.parse(runNode(SKILL_JS, ["check", "my-custom-skill", "--source", skillsRoot, "--json"]).stdout);
+    assert.equal(chkPass.ok, true);
+    assert.equal(chkPass.results[0].errors.length, 0);
+
+    const brokenSkillDir = path.join(tmpRoot, "broken-skill");
+    fs.cpSync(path.join(skillsRoot, "my-custom-skill"), brokenSkillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(brokenSkillDir, "SKILL.md"),
+      "---\nname: wrong-name\ndescription: broken test\n---\n\n[missing](missing.md)\n",
+      "utf8",
+    );
+    const chkFail = runNode(SKILL_JS, ["check", "--source", brokenSkillDir, "--json"]);
+    assert.equal(chkFail.status, 1);
+    const chkFailParsed = JSON.parse(chkFail.stdout);
+    assert.ok(chkFailParsed.results[0].errors.some((e) => e.includes("不一致")));
+    assert.ok(chkFailParsed.results[0].errors.some((e) => e.includes("断链")));
+
+    // 3. install / doctor / 修改后 out-of-sync / --force 恢复 / 同级技能隔离
+    const simHome = path.join(tmpRoot, "skill-home");
+    fs.mkdirSync(path.join(simHome, ".codex", "skills", "keep-other"), { recursive: true });
+    fs.writeFileSync(path.join(simHome, ".codex", "skills", "keep-other", "SKILL.md"), "---\nname: keep-other\ndescription: keep\n---\n", "utf8");
+    fs.mkdirSync(path.join(simHome, ".claude"), { recursive: true });
+
+    const ins = JSON.parse(
+      runNode(SKILL_JS, ["install", "my-custom-skill", "--source", skillsRoot, "--home", simHome, "--json"]).stdout,
+    );
+    assert.equal(ins.results.length, 3);
+
+    const doc1 = JSON.parse(
+      runNode(SKILL_JS, ["doctor", "my-custom-skill", "--source", skillsRoot, "--home", simHome, "--json"]).stdout,
+    );
+    assert.ok(doc1.skills[0].clients.filter((c) => ["agents", "codex", "claude"].includes(c.client)).every((c) => c.status === "in-sync"));
+
+    const guidePath = path.join(skillsRoot, "my-custom-skill", "references", "GUIDE.md");
+    fs.appendFileSync(guidePath, "\nupdated line\n", "utf8");
+    const doc2 = JSON.parse(
+      runNode(SKILL_JS, ["doctor", "my-custom-skill", "--source", skillsRoot, "--home", simHome, "--json"]).stdout,
+    );
+    assert.equal(doc2.skills[0].clients.find((c) => c.client === "codex").status, "out-of-sync");
+
+    assert.equal(
+      runNode(SKILL_JS, ["install", "my-custom-skill", "--source", skillsRoot, "--home", simHome, "--force"]).status,
+      0,
+    );
+    const doc3 = JSON.parse(
+      runNode(SKILL_JS, ["doctor", "my-custom-skill", "--source", skillsRoot, "--home", simHome, "--json"]).stdout,
+    );
+    assert.equal(doc3.skills[0].clients.find((c) => c.client === "codex").status, "in-sync");
+
+    // 4. add 无损引入业务项目与二次零写入
+    const bizProj = path.join(tmpRoot, "biz-proj");
+    assert.equal(runNode(INIT_JS, ["--target", bizProj]).status, 0);
+    const add1 = JSON.parse(
+      runNode(SKILL_JS, ["add", "my-custom-skill", "--target", bizProj, "--source", skillsRoot, "--json"]).stdout,
+    );
+    assert.ok(add1.created.includes("SKILL.md"));
+    const add2 = JSON.parse(
+      runNode(SKILL_JS, ["add", "my-custom-skill", "--target", bizProj, "--source", skillsRoot, "--json"]).stdout,
+    );
+    assert.equal(add2.created.length, 0);
+    assert.equal(add2.diffs.length, 0);
+
+    // 5. bundle 导出离线便携包（0 硬编码 + 无 Node.js 纯脚本实装）
+    const portableDir = path.join(tmpRoot, "my-skills-bundle");
+    const bRes = JSON.parse(
+      runNode(SKILL_JS, ["bundle", "my-custom-skill", "--source", skillsRoot, "--out", portableDir, "--json"]).stdout,
+    );
+    assert.equal(bRes.ok, true);
+    for (const filePath of walkAllFiles(portableDir)) {
+      const txt = fs.readFileSync(filePath, "utf8");
+      assert.equal(/(Administrator|AppData|ADMINI~1|Desktop|桌面|[A-Za-z]:\\)/i.test(txt), false, `hardcoded path in ${filePath}`);
+    }
+    const shContent = fs.readFileSync(path.join(portableDir, "install.sh"), "utf8");
+    assert.equal(shContent.includes("\r"), false, "bundle install.sh must use LF");
+
+    const home2 = path.join(tmpRoot, "bundle-home2");
+    fs.mkdirSync(path.join(home2, ".codex"), { recursive: true });
+    if (process.platform === "win32") {
+      const psRun = spawnSync(
+        "powershell",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(portableDir, "install.ps1"), "-Force", "-HomeDir", home2],
+        { encoding: "utf8" },
+      );
+      assert.equal(psRun.status, 0, psRun.stderr);
+    } else {
+      const shRun = spawnSync("sh", [path.join(portableDir, "install.sh"), "--force", "--home", home2], { encoding: "utf8" });
+      assert.equal(shRun.status, 0, shRun.stderr);
+    }
+    assert.ok(fs.existsSync(path.join(home2, ".agents", "skills", "my-custom-skill", "SKILL.md")));
+    assert.ok(fs.existsSync(path.join(home2, ".codex", "skills", "my-custom-skill", "SKILL.md")));
+
+    // 6. uninstall 仅卸载指定技能，不影响同级其他技能
+    const unins = JSON.parse(
+      runNode(SKILL_JS, ["uninstall", "my-custom-skill", "--home", simHome, "--json"]).stdout,
+    );
+    assert.equal(unins.results.filter((r) => r.status === "uninstalled").length, 3);
+    assert.ok(fs.existsSync(path.join(simHome, ".codex", "skills", "keep-other", "SKILL.md")));
   });
 
   let passed = 0;

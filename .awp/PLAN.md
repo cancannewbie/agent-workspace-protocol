@@ -7,3 +7,5 @@
 5. 对齐六项核心规范体系（`AWP-001`~`AWP-006`），重构协议总纲并补全 `specification/` 分卷文档。
 6. 建立跨平台一键自动化验收套件（`npm test`）、完成并发排他加固、准备多客户端一句话盲测现场并初始化 `v0.1.0` 本地 Git 仓库。
 7. 完成 MIT 开源许可、三平台 GitHub Actions CI、`CHANGELOG.md`、`README.md` 升级与全仓路径脱敏，达成 GitHub 公开推送就绪。
+8. 实现用 AWP 管理用户自定义技能的全生命周期能力（`awp skill new / list / check / install / uninstall / add / doctor / bundle`）。
+9. 新增 GitHub 远程一键直装脚本（`remote-install.sh`、`remote-install.ps1`），重构 `README.md` 与 `docs/QUICK_START.md` 为 GitHub 直接安装优先并发布 `v0.2.0`。

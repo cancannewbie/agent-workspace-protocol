@@ -1,49 +1,72 @@
 # 五分钟接入与跨平台迁移
 
-## 一、在任意机器安装（Windows / macOS / Linux）
+## 一、直接从 GitHub 安装（任意机器）
 
-### 方式 1：从仓库一键安装（支持有或无 Node.js）
+### 方式 1：推荐 · npm / npx 直接从 GitHub 安装（需 Node.js >= 18）
+
+```sh
+npm install -g github:cancannewbie/agent-workspace-protocol
+awp install --force
+```
+
+若不想全局安装 CLI，可直接通过 `npx` 一次性同步 Skill：
+
+```sh
+npx --yes github:cancannewbie/agent-workspace-protocol install --force
+```
+
+### 方式 2：免 Git、免 Node.js · 一行远程脚本安装
 
 - **macOS / Linux**：
   ```sh
-  sh scripts/install.sh --force
+  curl -fsSL https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-install.sh | sh
+  ```
+  支持通过环境变量或管道传参定制版本与目标，例如：
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-install.sh | sh -s -- --ref v0.2.0 --clients all
   ```
 - **Windows PowerShell**：
   ```powershell
-  powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Force
+  irm https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-install.ps1 | iex
   ```
-- **跨平台 Node.js / npm 全局命令（可选）**：
+  如需指定版本或自定义目录，可在执行前设置环境变量：`$env:AWP_REF = "v0.2.0"`、`$env:AWP_CLIENTS = "all"`、`$env:AWP_HOME = "<自定义目录>"`。
+
+安装器会自动识别并同步到 `~/.agents/skills/awp`、`$CODEX_HOME/skills`（或 `~/.codex/skills`）及 `$CLAUDE_CONFIG_DIR/skills`（或 `~/.claude/skills`）。即使新机器只存在 `~/.codex` / `~/.claude` 而尚未创建 `skills/`，也会自动补建；若未检测到客户端目录，则保底安装到 `~/.agents/skills/awp`。
+
+### 方式 3：克隆源码安装 / 离线便携包 / 随项目自包含
+
+- **克隆仓库安装**：
   ```sh
-  node .agents/skills/awp/scripts/install.mjs --force
-  # 如希望全局直接使用 `awp` 命令（需 Node.js >= 18）：
-  npm link
+  git clone https://github.com/cancannewbie/agent-workspace-protocol.git
+  cd agent-workspace-protocol
+  sh scripts/install.sh --force   # Windows 运行: powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Force
   ```
+- **离线/内网机器便携包**：
+  ```sh
+  awp bundle --out ./awp-portable
+  ```
+  将 `awp-portable/` 拷至目标机器后运行 `sh install.sh --force`（macOS/Linux）或 `.\install.ps1 -Force`（Windows），目标机器即使无 Node.js 也会自动降级为纯脚本复制。
+- **随项目自包含迁移（零机器前置配置）**：
+  ```sh
+  awp init --target <项目目录> --copy-skill
+  ```
+  把 `.agents/skills/awp/` 随业务代码提交进 Git，任意新机器克隆项目即可直接生效。
 
-安装脚本会自动识别并同步到 `$HOME/.agents/skills/awp`、`$CODEX_HOME/skills`（或 `~/.codex/skills`）及 `$CLAUDE_CONFIG_DIR/skills`（或 `~/.claude/skills`）。即使新机器只存在 `~/.codex` / `~/.claude` 而尚未创建 `skills/`，也会自动补建；若未检测到客户端目录，则保底安装到 `~/.agents/skills/awp`。
-
-### 方式 2：离线或内网机器（便携包迁移）
-
-在一台机器上生成完全脱离本仓库的离线便携包，复制到任意新机器即可一键安装：
-
-```sh
-node .agents/skills/awp/scripts/cli.mjs bundle --out ./awp-portable
-```
-
-将 `awp-portable/` 拷至目标机器后运行 `./install.sh --force`（macOS/Linux）或 `.\install.ps1 -Force`（Windows）；目标机器即使没有安装 Node.js 也会自动降级为纯脚本复制。
-
-### 方式 3：随项目自包含迁移（零机器前置配置）
-
-初始化项目时带上 `--copy-skill`，把 `.agents/skills/awp/` 随业务代码一起提交到 Git 仓库。任何新机器克隆项目后，智能体即可直接从项目内目录发现并执行 AWP，无需提前做机器级安装：
-
-```sh
-node .agents/skills/awp/scripts/cli.mjs init --target <项目目录> --copy-skill
-```
-
-### 常用维护与环境变量
+### 常用维护、环境变量与自定义技能管理
 
 - **环境变量定制**：支持 `CODEX_HOME`、`CLAUDE_CONFIG_DIR` 与 `AWP_SKILL_TARGETS`（多路径用逗号或系统路径分隔符分隔）。
 - **显式筛选/自定义目标**：`--clients agents,codex,claude,cursor,gemini,all` 或 `--targets <目录1,目录2>`。
-- **健康检查与卸载**：`node .agents/skills/awp/scripts/cli.mjs doctor` 检查全局副本是否与源一致；`--uninstall` 仅卸载 `awp`，不影响其他技能。
+- **健康检查与卸载**：`awp doctor` 检查全局副本是否与源一致；`awp install --uninstall` 仅卸载 `awp`，不影响其他技能。
+- **管理你自己创建的自定义技能（AWP-005）**：
+  ```sh
+  awp skill new my-skill --with-scripts
+  awp skill list
+  awp skill check --source <你的技能目录>
+  awp skill install --all --source <你的技能目录> --force
+  awp skill doctor --source <你的技能目录>
+  awp skill add my-skill --target <业务项目>
+  awp skill bundle --all --source <你的技能目录> --out ./my-skills-bundle
+  ```
 
 ## 二、常用 8 条自然语言指令
 
@@ -60,7 +83,7 @@ node .agents/skills/awp/scripts/cli.mjs init --target <项目目录> --copy-skil
 
 ## 三、纯提示词降级方案（未安装全局 Skill 且无脚本权限）
 
-如果目标客户端未自动发现全局或项目内 Skill，在首条消息中指定 Skill 路径（如项目内 `.agents/skills/awp/SKILL.md` 或你本地克隆的 `agent-workspace-protocol/.agents/skills/awp/SKILL.md`）：
+如果目标客户端未自动发现全局或项目内 Skill，在首条消息中指定 Skill 路径（如项目内 `.agents/skills/awp/SKILL.md`）：
 
 > 请读取 `.agents/skills/awp/SKILL.md`。使用 AWP 接入当前项目。
 > 从现有说明提取已确认的目标与约束，其余填“待确认”。仅创建缺失文件，保留已有内容。报告新增、保留、冲突和待确认项。

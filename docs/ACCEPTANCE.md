@@ -132,3 +132,28 @@
 - **GitHub 开源发布收口**：
   - 新增 [LICENSE](../LICENSE)（MIT）、[CHANGELOG.md](../CHANGELOG.md)、三平台 CI 工作流 [ci.yml](../.github/workflows/ci.yml)（`ubuntu-latest`、`macos-latest`、`windows-latest` × Node.js 20/22，含无 Node.js 降级安装验证）。
   - 完善 [package.json](../package.json) 仓库与许可元信息，升级 [README.md](../README.md) 首页展示，完成全仓本机路径脱敏审计。
+
+## 2026-12-10 自定义技能管理能力验证（TASK-008）
+
+- **日期与环境**：`2026-12-10`，Windows 11，Node.js `v24.22.2`
+- **新增与升级内容**：
+  - 新增 [skill.mjs](../.agents/skills/awp/scripts/skill.mjs) 并接入 [cli.mjs](../.agents/skills/awp/scripts/cli.mjs)（`awp skill`）与 [package.json](../package.json)（`npm run awp:skill`），支持 `new` / `list` / `check` / `install` / `uninstall` / `add` / `doctor` / `bundle` 全生命周期子命令。
+  - 在 [_shared.mjs](../.agents/skills/awp/scripts/_shared.mjs) 提取通用 frontmatter 解析、目录 SHA-256 清单与排他复制辅助函数。
+  - 升级 [SKILL.md](../.agents/skills/awp/SKILL.md)（33 行）、[WORKFLOWS.md](../.agents/skills/awp/references/WORKFLOWS.md)、[AWP-005.md](../specification/AWP-005.md)、[QUICK_START.md](../docs/QUICK_START.md)、[README.md](../README.md) 与 [SCENARIOS.md](../tests/SCENARIOS.md)。
+- **验证结果**：
+  - `npm test`（`node tests/run-all.mjs`）：`11/11` 全部通过（新增 `T11 自定义技能全生命周期管理`，覆盖创建防覆写、规范体检正/负向、多客户端同步与 `doctor` 差异检测、无损引入项目及二次零写入、离线便携包 0 硬编码与纯脚本安装、同级技能隔离卸载）。
+  - `install.mjs --force` + `cli.mjs doctor`：本机 `~/.agents/skills/awp`、`~/.codex/skills/awp`、`~/.claude/skills/awp` 共 20 个文件全部 `in-sync`。
+  - `cli.mjs skill list`：成功盘点项目与本机 `~/.agents`、`~/.codex`、`~/.claude` 全部已有技能。
+  - `npm pack --dry-run`：38 个发行文件打包预览正常，全仓脱敏审计 0 泄漏。
+
+## 2026-12-10 GitHub 远程一键直装与 v0.2.0 发布（TASK-009）
+
+- **日期与环境**：`2026-12-10`，Windows 11，Node.js `v24.22.2`，Git Bash `bash.exe`
+- **新增与升级内容**：
+  - 新增 GitHub 远程一键安装脚本 [remote-install.sh](../scripts/remote-install.sh)（`curl | sh`）与 [remote-install.ps1](../scripts/remote-install.ps1)（`irm | iex`），均零 Git / 零 Node.js 依赖并支持 `AWP_REPO`、`AWP_REF`、`AWP_HOME`、`AWP_CLIENTS`、`AWP_TARGETS`。
+  - 重构 [README.md](../README.md) 与 [QUICK_START.md](../docs/QUICK_START.md)，优先提供直接从 GitHub 安装（`npm install -g github:cancannewbie/agent-workspace-protocol`、`npx`、`curl | sh`、`irm | iex`），再补充 `git clone` 与离线便携包方案。
+  - 将 [package.json](../package.json)、[cli.mjs](../.agents/skills/awp/scripts/cli.mjs) 与 [CHANGELOG.md](../CHANGELOG.md) 升级至 `0.2.0`（`protocolVersion` 保持 `0.1.0`）。
+- **验证结果**：
+  - `remote-install.sh`（纯 LF、`bash -n` 0 语法错误）与 `remote-install.ps1`（PowerShell AST 0 解析错误）语法检查通过。
+  - `npm test`（`node tests/run-all.mjs`）：`11/11` 全部通过；`cli.mjs doctor`（`v0.2.0`）：本机 3 个全局副本全部 `in-sync`。
+  - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.2.0.tgz` 预览正常（含 `scripts/remote-install.sh` 与 `scripts/remote-install.ps1`），全仓脱敏审计 0 泄漏。

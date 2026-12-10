@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0] - 2026-12-10
+
+### Added
+
+- **自定义技能全生命周期管理（`awp skill`）**：新增 [skill.mjs](.agents/skills/awp/scripts/skill.mjs) 与 `T11` 自动化用例，支持 `new`、`list`、`check`、`install`、`uninstall`、`add`、`doctor`、`bundle` 八个子命令，可创建、体检、跨客户端同步、无损引入项目并导出含纯脚本安装器的离线多技能便携包。
+- **GitHub 一键远程安装器**：新增零 Git / 零 Node.js 依赖的 [remote-install.sh](scripts/remote-install.sh)（`curl | sh`）与 [remote-install.ps1](scripts/remote-install.ps1)（`irm | iex`），支持从 GitHub 直接拉取并自动同步到本机全部客户端。
+
+### Changed
+
+- 重构 [README.md](README.md) 与 [QUICK_START.md](docs/QUICK_START.md)，优先提供直接从 GitHub 安装（`npm install -g github:...`、`npx`、`curl | sh`、`irm | iex`），再补充本地克隆与离线便携包用法。
+
 ## [0.1.0] - 2026-12-10
 
 ### Added

@@ -69,3 +69,13 @@
 - 技能发现遵循“项目内 `.agents/skills/` > 机器级全局目录 > 显式路径/便携包”三层优先级。
 - 任意在线或离线机器可通过 [install.sh](../scripts/install.sh)（macOS/Linux）或 [install.ps1](../scripts/install.ps1)（Windows）安装；未安装 Node.js 时会自动降级为纯 Shell / PowerShell 复制。
 - 通过 `node ../scripts/cli.mjs bundle --out <目录>` 可导出不依赖源仓库的独立便携包；通过 `node ../scripts/cli.mjs doctor` 可核验本机全局副本是否与源包一致。
+
+## 9. 自定义技能管理（AWP-005）
+
+使用 [skill.mjs](../scripts/skill.mjs)（或 `awp skill ...`）管理你创建的任意技能包（支持单技能目录或技能库 `--source <目录>`，默认读取当前项目的 `.agents/skills/`）：
+
+1. **创建骨架**：`node ../scripts/skill.mjs new <name> [--with-scripts] [--description "..."]`，排他生成标准 `SKILL.md`（带 `name`/`description` frontmatter）与 `references/GUIDE.md`。
+2. **盘点与体检**：`list` 汇总项目与本机各客户端（`agents`/`codex`/`claude`/`cursor`/`gemini`）全部技能；`check [name]` 校验目录命名（小写连字符）、无符号链接、`SKILL.md` 大小写、UTF-8 无 BOM、`name === 目录名`、`description` ≤ 1024 字符、相对链接 0 断链及硬编码路径警告。
+3. **跨客户端同步与隔离卸载**：`install <name>|--all --force` 按需同步至本机全局目录（支持 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`AWP_SKILL_TARGETS` 与 `--home`）；`uninstall <name>` 仅移除目标技能子目录，不触碰同级其他技能。
+4. **无损引入项目与一致校验**：`add <name> --target <项目根>` 按“项目/源 > `.agents` > `.codex` > `.claude`”排他导入技能（已有文件不覆盖并报告差异）；`doctor [name]` 逐文件核验 SHA-256 是否 `in-sync`。
+5. **导出离线多技能便携包**：`bundle <name>|--all --out <目录>` 导出含 `skills/`、纯 POSIX `install.sh` 与纯 PowerShell `install.ps1`（零 Node.js 依赖）的便携包，复制到任意新机器即可一键部署。

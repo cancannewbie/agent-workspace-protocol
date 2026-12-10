@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const PROJECT_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const SKILL_IGNORE_NAMES = new Set([".git", "node_modules", ".DS_Store", "Thumbs.db"]);
 export const VALID_TASK_STATES = new Set(["进行中", "阻塞", "待验收", "已完成", "无"]);
 export const PROTOCOL_NAME = "awp";
 export const PROTOCOL_VERSION = "0.1.0";
@@ -210,6 +212,112 @@ export function checkExactCasePath(rootDir, relPath, dirCache = new Map()) {
 }
 
 /**
+ * Parse YAML-like frontmatter from SKILL.md without external dependencies.
+ */
+export function parseSkillFrontmatter(markdown) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
+  if (!match) {
+    return { hasFrontmatter: false, name: null, description: null };
+  }
+  const lines = match[1].split(/\r?\n/);
+  const fields = {};
+  let currentKey = null;
+
+  for (const line of lines) {
+    if (currentKey && (/^\s+/.test(line) || line.trim() === "")) {
+      const trimmed = line.trim();
+      if (trimmed) {
+        fields[currentKey] = fields[currentKey] ? `${fields[currentKey]} ${trimmed}` : trimmed;
+      }
+      continue;
+    }
+    const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (!kv) {
+      currentKey = null;
+      continue;
+    }
+    const key = kv[1];
+    let val = kv[2].trim();
+    if (val === "|" || val === ">" || val === "|-" || val === ">-") {
+      fields[key] = "";
+      currentKey = key;
+      continue;
+    }
+    currentKey = null;
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    fields[key] = val;
+  }
+
+  return {
+    hasFrontmatter: true,
+    name: typeof fields.name === "string" && fields.name ? fields.name : null,
+    description: typeof fields.description === "string" && fields.description ? fields.description : null,
+  };
+}
+
+/**
+ * Recursively copy a custom skill directory skipping ignored entries and symlinks.
+ */
+export function copyDirFiltered(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (SKILL_IGNORE_NAMES.has(entry.name)) continue;
+    const srcPath = path.join(srcDir, entry.name);
+    const stat = lstatSafe(srcPath);
+    if (!stat || stat.isSymbolicLink()) continue;
+    const destPath = path.join(destDir, entry.name);
+    if (stat.isDirectory()) {
+      copyDirFiltered(srcPath, destPath);
+    } else if (stat.isFile()) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+/**
+ * Copy a directory using exclusive creation ('wx'/linkSync) and report diffs for existing files.
+ */
+export function copyDirExclusiveWithDiffs(srcDir, destDir) {
+  const result = { created: [], kept: [], diffs: [] };
+
+  function walk(curSrc, curDest, relPrefix) {
+    fs.mkdirSync(curDest, { recursive: true });
+    for (const entry of fs.readdirSync(curSrc, { withFileTypes: true })) {
+      if (SKILL_IGNORE_NAMES.has(entry.name)) continue;
+      const srcPath = path.join(curSrc, entry.name);
+      const stat = lstatSafe(srcPath);
+      if (!stat || stat.isSymbolicLink()) continue;
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      const destPath = path.join(curDest, entry.name);
+
+      if (stat.isDirectory()) {
+        walk(srcPath, destPath, rel);
+      } else if (stat.isFile()) {
+        const srcBuf = fs.readFileSync(srcPath);
+        const created = writeFileExclusive(destPath, srcBuf);
+        if (created) {
+          result.created.push(rel);
+        } else {
+          result.kept.push(rel);
+          const destStat = lstatSafe(destPath);
+          if (destStat && destStat.isFile()) {
+            const destBuf = fs.readFileSync(destPath);
+            if (sha256Buffer(srcBuf) !== sha256Buffer(destBuf)) {
+              result.diffs.push(rel);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  walk(srcDir, destDir, "");
+  return result;
+}
+
+/**
  * Recursively copy files and directories (creating target directories as needed).
  */
 export function copyTreeRecursive(srcDir, destDir) {
@@ -244,9 +352,9 @@ export function copySkillPackageItems(srcSkillRoot, destSkillDir) {
 }
 
 /**
- * Collect relative POSIX paths and SHA-256 hashes of all files in a Skill package.
+ * Collect relative POSIX paths and SHA-256 hashes of all files in any skill directory.
  */
-export function collectSkillManifest(skillRoot) {
+export function collectDirectoryManifest(dirPath, { includeTopItems = null } = {}) {
   const manifest = new Map();
   function walk(absPath, relPrefix) {
     const stat = lstatSafe(absPath);
@@ -257,15 +365,47 @@ export function collectSkillManifest(skillRoot) {
     }
     if (stat.isDirectory()) {
       for (const name of fs.readdirSync(absPath).sort()) {
+        if (SKILL_IGNORE_NAMES.has(name)) continue;
         walk(path.join(absPath, name), relPrefix ? `${relPrefix}/${name}` : name);
       }
     }
   }
 
-  for (const item of SKILL_PACKAGE_ITEMS) {
-    walk(path.join(skillRoot, item), item);
+  if (Array.isArray(includeTopItems)) {
+    for (const item of includeTopItems) {
+      walk(path.join(dirPath, item), item);
+    }
+  } else {
+    walk(dirPath, "");
   }
   return manifest;
+}
+
+/**
+ * Compare two SHA-256 file manifests.
+ */
+export function compareManifests(srcManifest, destManifest) {
+  const diffs = [];
+  for (const [k, hash] of srcManifest.entries()) {
+    if (!destManifest.has(k)) {
+      diffs.push(`missing:${k}`);
+    } else if (destManifest.get(k) !== hash) {
+      diffs.push(`changed:${k}`);
+    }
+  }
+  for (const k of destManifest.keys()) {
+    if (!srcManifest.has(k)) {
+      diffs.push(`extra:${k}`);
+    }
+  }
+  return { equal: diffs.length === 0, diffs };
+}
+
+/**
+ * Collect relative POSIX paths and SHA-256 hashes of all files in the AWP Skill package.
+ */
+export function collectSkillManifest(skillRoot) {
+  return collectDirectoryManifest(skillRoot, { includeTopItems: SKILL_PACKAGE_ITEMS });
 }
 
 /**

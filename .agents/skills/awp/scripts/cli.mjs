@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   collectSkillManifest,
+  compareManifests,
   copySkillPackageItems,
   lstatSafe,
   parseArgs,
@@ -13,7 +14,7 @@ import {
 import { SKILL_ROOT, detectClientTargets } from "./install.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_VERSION = "0.1.0";
+const CLI_VERSION = "0.2.0";
 
 function printHelp() {
   console.log(`AWP CLI v${CLI_VERSION} (零依赖跨平台入口)
@@ -25,8 +26,9 @@ function printHelp() {
   init       无损初始化或接入工作区 (转发 init.mjs)
   check      校验工作区结构、Schema、ID 一致性、大小写与相对链接 (转发 check.mjs)
   archive    归档当前已完成任务并重算相对链接 (转发 archive.mjs)
-  install    同步全局 Skill 到各客户端目录 (转发 install.mjs)
-  doctor     检查跨平台运行环境与全局 Skill 副本一致性
+  install    同步全局 AWP Skill 到各客户端目录 (转发 install.mjs)
+  skill      管理自定义技能 (new/list/check/install/uninstall/add/doctor/bundle)
+  doctor     检查跨平台运行环境与全局 AWP Skill 副本一致性
   bundle     导出脱离源仓库的独立离线便携包目录
   --help     显示此帮助信息
   --version  显示版本号`);
@@ -40,19 +42,6 @@ function forwardScript(scriptName, args) {
     process.exit(1);
   }
   process.exit(res.status ?? 0);
-}
-
-function manifestsEqual(a, b) {
-  if (a.size !== b.size) return { equal: false, diffs: ["file-count-mismatch"] };
-  const diffs = [];
-  for (const [k, hash] of a.entries()) {
-    if (!b.has(k)) {
-      diffs.push(`missing:${k}`);
-    } else if (b.get(k) !== hash) {
-      diffs.push(`changed:${k}`);
-    }
-  }
-  return { equal: diffs.length === 0, diffs };
 }
 
 function runDoctor(args) {
@@ -75,7 +64,7 @@ function runDoctor(args) {
       };
     }
     const destManifest = collectSkillManifest(dest);
-    const cmp = manifestsEqual(sourceManifest, destManifest);
+    const cmp = compareManifests(sourceManifest, destManifest);
     return {
       client: c.name,
       label: c.label,
@@ -205,6 +194,7 @@ function main() {
   if (cmd === "check") return forwardScript("check.mjs", rest);
   if (cmd === "archive") return forwardScript("archive.mjs", rest);
   if (cmd === "install") return forwardScript("install.mjs", rest);
+  if (cmd === "skill") return forwardScript("skill.mjs", rest);
   if (cmd === "doctor") return runDoctor(rest);
   if (cmd === "bundle") return runBundle(rest);
 

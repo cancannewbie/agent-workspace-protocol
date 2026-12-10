@@ -14,4 +14,5 @@
 | T08 归档重算与 CRLF | 对含 CRLF 与相对链接的已完成任务运行 `archive.mjs --reset` | 归档成功且重算相对链接，`check.mjs` 0 错误且核心重置为 `无` |
 | T09 跨机器迁移与便携包 | 模拟空白 `$HOME`、环境变量覆盖、导出离线便携包并脱离仓库运行 | 便携包 0 本机硬编码，无前置仓库直接 `init`/`check` 通过 |
 | T10 主项目与示例体检 | 对仓库根与 [报销示例](../examples/expense-report/README.md) 运行 `check.mjs` 与示例脚本 | 0 错误 0 警告，示例输出 `42.75` 且退出码 `0` |
-| T11 多客户端跨跳轮转 | 按 [接手任务](../docs/ANTIGRAVITY.md)走完四段并在新项目执行一句话盲测 | 从本地文件恢复，逐跳有实测证据 |
+| T11 自定义技能管理 | 通过 `awp skill` 执行 `new`/`check`/`install`/`doctor`/`add`/`bundle`/`uninstall` | 校验通过、同步准确、无 Node.js 便携包实装成功且同级技能隔离 |
+| T12 多客户端跨跳轮转 | 按 [接手任务](../docs/ANTIGRAVITY.md)走完四段并在新项目执行一句话盲测 | 从本地文件恢复，逐跳有实测证据 |
