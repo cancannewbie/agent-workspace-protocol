@@ -70,12 +70,20 @@
 - 任意在线或离线机器可通过 [install.sh](../scripts/install.sh)（macOS/Linux）或 [install.ps1](../scripts/install.ps1)（Windows）安装；未安装 Node.js 时会自动降级为纯 Shell / PowerShell 复制。
 - 通过 `node ../scripts/cli.mjs bundle --out <目录>` 可导出不依赖源仓库的独立便携包；通过 `node ../scripts/cli.mjs doctor` 可核验本机全局副本是否与源包一致。
 
-## 9. 自定义技能管理（AWP-005）
+## 9. 自定义技能与本地目录管理（AWP-005）
 
-使用 [skill.mjs](../scripts/skill.mjs)（或 `awp skill ...`）管理你创建的任意技能包（支持单技能目录或技能库 `--source <目录>`，默认读取当前项目的 `.agents/skills/`）：
+使用 [skill.mjs](../scripts/skill.mjs)（或 `awp skill ...`）管理你本地存放的任意技能目录（配置保存在用户级 `~/.awp/config.json`，不会向业务项目写入任何本机绝对路径）：
 
-1. **创建骨架**：`node ../scripts/skill.mjs new <name> [--with-scripts] [--description "..."]`，排他生成标准 `SKILL.md`（带 `name`/`description` frontmatter）与 `references/GUIDE.md`。
-2. **盘点与体检**：`list` 汇总项目与本机各客户端（`agents`/`codex`/`claude`/`cursor`/`gemini`）全部技能；`check [name]` 校验目录命名（小写连字符）、无符号链接、`SKILL.md` 大小写、UTF-8 无 BOM、`name === 目录名`、`description` ≤ 1024 字符、相对链接 0 断链及硬编码路径警告。
-3. **跨客户端同步与隔离卸载**：`install <name>|--all --force` 按需同步至本机全局目录（支持 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`AWP_SKILL_TARGETS` 与 `--home`）；`uninstall <name>` 仅移除目标技能子目录，不触碰同级其他技能。
-4. **无损引入项目与一致校验**：`add <name> --target <项目根>` 按“项目/源 > `.agents` > `.codex` > `.claude`”排他导入技能（已有文件不覆盖并报告差异）；`doctor [name]` 逐文件核验 SHA-256 是否 `in-sync`。
-5. **导出离线多技能便携包**：`bundle <name>|--all --out <目录>` 导出含 `skills/`、纯 POSIX `install.sh` 与纯 PowerShell `install.ps1`（零 Node.js 依赖）的便携包，复制到任意新机器即可一键部署。
+1. **绑定本地技能目录**：
+   - `awp skill source add <本地目录>`：登记单个技能目录、扁平技能库或最多 3 层的多级分类目录（支持 `AWP_SKILL_SOURCES` 环境变量）；
+   - `awp skill source list` / `remove <目录>` / `prune`（清理失效路径，绝不删除磁盘原目录）。
+2. **加载技能（三种常见场景）**：
+   - **当前会话加载**：`awp skill load <名称|本地路径>`，按“直接路径 > `--source` > 项目 `.agents/skills/` > 已绑定本地源 > 全局客户端”优先级输出 `SKILL.md` 正文与附带资源；如遇到无 `SKILL.md` 的裸目录会以退出码 `2` 引导先 `wrap`；如有多源同名冲突会提醒 `shadowed` 并支持 `--source` 消歧；未命中时返回模糊候选。
+   - **引入业务项目**：`awp skill add <名称|本地路径> --target <项目根>`，无损排他复制到项目 `.agents/skills/<name>/`。
+   - **同步到各客户端**：`awp skill sync [名称]`（按 SHA-256 仅更新有变化的副本）或 `install <名称|路径>|--all --force`。
+3. **搜索、包装与规范体检**：
+   - `search <关键词>` 跨项目、已绑定源与全局目录模糊查找；
+   - `wrap <裸目录>` 保留原文件不动，排他生成标准 `SKILL.md`；
+   - `check [名称|路径]` 校验命名、`SKILL.md` 大小写、UTF-8 无 BOM、`name === 目录名`、`description` ≤ 1024 字符、断链与硬编码路径警告。
+4. **一致核验与离线便携包**：
+   - `doctor [名称|路径]` 逐文件比对 SHA-256；`bundle <名称|路径>|--all --out <目录>` 导出含纯 `install.sh` / `install.ps1`（零 Node.js 依赖）的离线包。

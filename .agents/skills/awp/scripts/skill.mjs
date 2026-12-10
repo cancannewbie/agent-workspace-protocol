@@ -10,14 +10,19 @@ import {
   compareManifests,
   copyDirExclusiveWithDiffs,
   copyDirFiltered,
+  discoverSkillsInDir,
   isExternalOrAnchorLink,
   lstatSafe,
   parseArgs,
   parseSkillFrontmatter,
   readFileBufferChecked,
+  readUserConfig,
   scanMarkdownLinks,
+  splitPathList,
+  toValidSkillName,
   walkFilesNoFollow,
   writeFileExclusive,
+  writeUserConfig,
 } from "./_shared.mjs";
 import { detectClientTargets } from "./install.mjs";
 
@@ -27,14 +32,21 @@ function printHelp() {
 用法:
   awp skill <subcommand> [options]
 
-子命令:
-  new <name>          创建符合规范的自定义技能骨架（--with-scripts, --description, --source, --target）
-  list                盘点项目/源目录及本机各客户端全局目录下的全部技能
-  check [name]        校验自定义技能规范（frontmatter、大小写、无BOM、断链与硬编码警告）
-  install [name]      同步一个或全部（--all）自定义技能到客户端全局目录（--force, --clients, --home）
+常用本地目录加载与管理:
+  source <add|list|remove|prune>  绑定/管理本地技能目录（配置存 ~/.awp/config.json）
+  load <name|path>                加载指定技能正文与附带资源（支持裸目录检测与模糊提示）
+  search <keyword>                跨项目、本地绑定源与全局目录模糊搜索技能
+  wrap <dir>                      为尚无 SKILL.md 的本地目录无损生成标准 SKILL.md
+  sync [name]                     按 SHA-256 增量同步本地源技能至全局客户端或项目（--to-project）
+
+标准技能生命周期:
+  new <name>          创建规范自定义技能骨架（--with-scripts, --description, --source）
+  list                盘点项目、已绑定本地源及本机各客户端全局目录下的全部技能
+  check [name|path]   校验自定义技能规范（frontmatter、大小写、无BOM、断链与硬编码警告）
+  install [name|path] 同步一个或全部（--all）技能到客户端全局目录（--force, --clients, --home）
   uninstall <name>    从客户端全局目录仅卸载指定技能（不影响同级其他技能）
-  add <name>          将本地/全局自定义技能无损排他引入业务项目（--target <项目根>）
-  doctor [name]       核验自定义技能源目录与全局副本的 SHA-256 一致性
+  add <name|path>     将本地/全局技能无损排他引入业务项目（--target <项目根>）
+  doctor [name|path]  核验技能源与全局副本的 SHA-256 一致性
   bundle [name]       导出含零 Node.js 降级安装脚本的离线多技能便携包（--out <dir>, --all）`);
 }
 
@@ -42,47 +54,214 @@ function isSingleSkillDir(dirPath) {
   return Boolean(lstatSafe(path.join(dirPath, "SKILL.md")));
 }
 
-function resolveSkillTargets({ targetRoot, sourceArg, nameArg, allFlag, requireExplicitSelection = false }) {
-  const defaultSource = path.join(targetRoot, ".agents", "skills");
-  const rawSource = sourceArg ? path.resolve(sourceArg) : defaultSource;
-  if (!fs.existsSync(rawSource)) {
-    throw new Error(`技能源目录不存在: ${rawSource}`);
+function looksLikePath(input) {
+  if (!input) return false;
+  return (
+    input.includes("/") ||
+    input.includes("\\") ||
+    input.startsWith(".") ||
+    /^[a-zA-Z]:/.test(input) ||
+    fs.existsSync(path.resolve(input))
+  );
+}
+
+function getRegisteredSources(homeDir) {
+  const cfg = readUserConfig(homeDir);
+  const envDirs = splitPathList(process.env.AWP_SKILL_SOURCES);
+  const seen = new Set();
+  const sources = [];
+
+  for (const dir of cfg.skillSources) {
+    const abs = path.resolve(dir);
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    const exists = fs.existsSync(abs) && Boolean(lstatSafe(abs)?.isDirectory());
+    sources.push({
+      dir: abs,
+      origin: "config",
+      exists,
+      skills: exists ? discoverSkillsInDir(abs) : [],
+    });
   }
 
-  if (isSingleSkillDir(rawSource)) {
-    const dirName = path.basename(rawSource);
-    if (nameArg && nameArg !== dirName) {
-      throw new Error(`指定技能 "${nameArg}" 与单技能目录名 "${dirName}" 不一致`);
+  for (const dir of envDirs) {
+    const abs = path.resolve(dir);
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    const exists = fs.existsSync(abs) && Boolean(lstatSafe(abs)?.isDirectory());
+    sources.push({
+      dir: abs,
+      origin: "env",
+      exists,
+      skills: exists ? discoverSkillsInDir(abs) : [],
+    });
+  }
+
+  return sources;
+}
+
+function collectFullInventory({ targetRoot, homeDir, sourceArg }) {
+  const items = [];
+  if (sourceArg) {
+    const abs = path.resolve(sourceArg);
+    if (!fs.existsSync(abs)) {
+      throw new Error(`技能源目录不存在: ${abs}`);
     }
-    return { mode: "single", sourceRoot: path.dirname(rawSource), entries: [{ name: dirName, dir: rawSource }] };
+    for (const s of discoverSkillsInDir(abs)) {
+      items.push({ ...s, scope: "source", sourceRoot: abs });
+    }
+    return items;
+  }
+
+  const projectSkillsDir = path.join(targetRoot, ".agents", "skills");
+  if (fs.existsSync(projectSkillsDir)) {
+    for (const s of discoverSkillsInDir(projectSkillsDir)) {
+      items.push({ ...s, scope: "project", sourceRoot: projectSkillsDir });
+    }
+  }
+
+  for (const src of getRegisteredSources(homeDir)) {
+    if (!src.exists) continue;
+    for (const s of src.skills) {
+      items.push({ ...s, scope: "local-source", sourceRoot: src.dir, sourceOrigin: src.origin });
+    }
+  }
+
+  const clients = detectClientTargets({ homeDir, env: process.env, clientsArg: "all" });
+  for (const c of clients) {
+    if (!fs.existsSync(c.skillsDir)) continue;
+    for (const s of discoverSkillsInDir(c.skillsDir)) {
+      items.push({ ...s, scope: c.name, sourceRoot: c.skillsDir });
+    }
+  }
+
+  return items;
+}
+
+function resolveSkillTargets({
+  targetRoot,
+  homeDir,
+  sourceArg,
+  nameArg,
+  allFlag,
+  requireExplicitSelection = false,
+  includeGlobalClients = false,
+}) {
+  // 1. 直接传入路径作为首个参数
+  if (nameArg && looksLikePath(nameArg)) {
+    const abs = path.resolve(nameArg);
+    if (!fs.existsSync(abs)) {
+      throw new Error(`指定路径不存在: ${abs}`);
+    }
+    if (isSingleSkillDir(abs)) {
+      const fm = parseSkillFrontmatter(readFileBufferChecked(path.join(abs, "SKILL.md")).text);
+      return {
+        mode: "direct-single",
+        sourceRoot: path.dirname(abs),
+        entries: [{ name: path.basename(abs), dir: abs, frontmatterName: fm.name, description: fm.description || "", shadowed: [] }],
+      };
+    }
+    const discovered = discoverSkillsInDir(abs);
+    if (discovered.length === 0) {
+      return { mode: "direct-bare", sourceRoot: abs, entries: [] };
+    }
+    return {
+      mode: "direct-multi",
+      sourceRoot: abs,
+      entries: discovered.map((d) => ({ ...d, shadowed: [] })),
+    };
+  }
+
+  // 2. 显式传入 --source
+  if (sourceArg) {
+    const rawSource = path.resolve(sourceArg);
+    if (!fs.existsSync(rawSource)) {
+      throw new Error(`技能源目录不存在: ${rawSource}`);
+    }
+    const discovered = discoverSkillsInDir(rawSource);
+    if (nameArg) {
+      const matched = discovered.filter((d) => d.name === nameArg);
+      if (matched.length === 0) {
+        throw new Error(`未在 ${rawSource} 中找到技能 "${nameArg}"`);
+      }
+      return {
+        mode: "source-single",
+        sourceRoot: rawSource,
+        entries: matched.map((d) => ({ ...d, shadowed: [] })),
+      };
+    }
+    if (requireExplicitSelection && !allFlag) {
+      if (isSingleSkillDir(rawSource) && discovered.length === 1) {
+        return { mode: "source-single", sourceRoot: path.dirname(rawSource), entries: [{ ...discovered[0], shadowed: [] }] };
+      }
+      throw new Error("请指定技能名称 <name> 或传入 --all");
+    }
+    return { mode: "source-multi", sourceRoot: rawSource, entries: discovered.map((d) => ({ ...d, shadowed: [] })) };
+  }
+
+  // 3. 默认路径：项目 .agents/skills -> 已绑定本地源 -> (可选)全局客户端
+  const candidates = [];
+  const projectSkillsDir = path.join(targetRoot, ".agents", "skills");
+  if (fs.existsSync(projectSkillsDir)) {
+    for (const s of discoverSkillsInDir(projectSkillsDir)) {
+      candidates.push({ ...s, scope: "project", sourceRoot: projectSkillsDir });
+    }
+  }
+  const localSources = getRegisteredSources(homeDir);
+  for (const src of localSources) {
+    if (!src.exists) continue;
+    for (const s of src.skills) {
+      candidates.push({ ...s, scope: "local-source", sourceRoot: src.dir });
+    }
+  }
+  if (includeGlobalClients) {
+    const clients = detectClientTargets({ homeDir, env: process.env, clientsArg: "all" });
+    for (const c of clients) {
+      if (!fs.existsSync(c.skillsDir)) continue;
+      for (const s of discoverSkillsInDir(c.skillsDir)) {
+        candidates.push({ ...s, scope: c.name, sourceRoot: c.skillsDir });
+      }
+    }
   }
 
   if (nameArg) {
     if (!SKILL_NAME_RE.test(nameArg)) {
       throw new Error(`无效技能名称 "${nameArg}"，必须匹配 ^[a-z0-9]+(?:-[a-z0-9]+)*$`);
     }
-    const skillDir = path.join(rawSource, nameArg);
-    if (!lstatSafe(skillDir)) {
-      throw new Error(`未在 ${rawSource} 中找到技能 "${nameArg}"`);
+    const hits = candidates.filter((c) => c.name === nameArg);
+    if (hits.length === 0) {
+      return { mode: "not-found", sourceRoot: projectSkillsDir, entries: [], allCandidates: candidates };
     }
-    return { mode: "multi", sourceRoot: rawSource, entries: [{ name: nameArg, dir: skillDir }] };
+    const primary = hits[0];
+    const shadowed = hits.slice(1).map((h) => ({ scope: h.scope, dir: h.dir }));
+    return {
+      mode: "resolved-single",
+      sourceRoot: primary.sourceRoot,
+      entries: [{ ...primary, shadowed }],
+    };
   }
 
   if (requireExplicitSelection && !allFlag) {
-    throw new Error("请指定技能名称 <name> 或传入 --all");
+    throw new Error("请指定技能名称 <name>、技能路径，或传入 --all");
   }
 
-  const entries = [];
-  for (const entry of fs.readdirSync(rawSource, { withFileTypes: true })) {
-    if (SKILL_IGNORE_NAMES.has(entry.name) || entry.name.startsWith(".")) continue;
-    const full = path.join(rawSource, entry.name);
-    const stat = lstatSafe(full);
-    if (stat && (stat.isDirectory() || stat.isSymbolicLink())) {
-      entries.push({ name: entry.name, dir: full });
+  // 批量默认：若项目内已有技能则取项目内，否则取已绑定本地源（去重按优先级）
+  const projectEntries = candidates.filter((c) => c.scope === "project");
+  const pool = projectEntries.length > 0 ? projectEntries : candidates.filter((c) => c.scope === "local-source");
+  const byName = new Map();
+  for (const item of pool) {
+    if (!byName.has(item.name)) {
+      byName.set(item.name, { primary: item, shadowed: [] });
+    } else {
+      byName.get(item.name).shadowed.push({ scope: item.scope, dir: item.dir });
     }
   }
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  return { mode: "multi", sourceRoot: rawSource, entries };
+  const entries = [...byName.values()].map((v) => ({ ...v.primary, shadowed: v.shadowed }));
+  return {
+    mode: "resolved-multi",
+    sourceRoot: projectEntries.length > 0 ? projectSkillsDir : (localSources[0]?.dir || projectSkillsDir),
+    entries,
+  };
 }
 
 function inspectSingleSkill(skillName, skillDir) {
@@ -192,6 +371,406 @@ function inspectSingleSkill(skillName, skillDir) {
   };
 }
 
+function cmdSource(positional, opts) {
+  const action = positional[0] || "list";
+  const homeDir = path.resolve(opts.home || os.homedir());
+
+  if (action === "list") {
+    const sources = getRegisteredSources(homeDir);
+    if (opts.json) {
+      console.log(JSON.stringify({ ok: true, homeDir, sources }, null, 2));
+      return;
+    }
+    console.log(`已登记本地技能源 (${homeDir}/.awp/config.json):`);
+    if (sources.length === 0) {
+      console.log("- 暂无（可用 `awp skill source add <目录>` 绑定本地技能目录）");
+      return;
+    }
+    for (const s of sources) {
+      const status = s.exists ? `ok, ${s.skills.length} skills` : "missing";
+      const names = s.skills.map((k) => k.name).join(", ");
+      console.log(`- [${s.origin}] ${s.dir} (${status})${names ? `: ${names}` : ""}`);
+    }
+    return;
+  }
+
+  if (action === "add") {
+    const rawDir = positional[1];
+    if (!rawDir) {
+      throw new Error("请提供要绑定的本地目录: awp skill source add <dir>");
+    }
+    const absDir = path.resolve(rawDir);
+    const st = lstatSafe(absDir);
+    if (!st || !st.isDirectory()) {
+      throw new Error(`目录不存在或不是有效目录: ${absDir}`);
+    }
+    const cfg = readUserConfig(homeDir);
+    const already = cfg.skillSources.includes(absDir);
+    if (!already) {
+      cfg.skillSources.push(absDir);
+      writeUserConfig(homeDir, cfg);
+    }
+    const discovered = discoverSkillsInDir(absDir);
+    if (opts.json) {
+      console.log(JSON.stringify({ ok: true, dir: absDir, added: !already, discoveredCount: discovered.length, skills: discovered.map((s) => s.name) }, null, 2));
+      return;
+    }
+    console.log(`${already ? "已存在本地技能源" : "已绑定本地技能源"}: ${absDir}`);
+    console.log(`- 发现标准技能 (${discovered.length}): ${discovered.map((s) => s.name).join(", ") || "暂无"}`);
+    if (discovered.length === 0) {
+      console.log(`- 提示: 如该目录是脚本/文档裸目录，可运行: awp skill wrap "${absDir}"`);
+    }
+    return;
+  }
+
+  if (action === "remove") {
+    const rawDir = positional[1];
+    if (!rawDir) {
+      throw new Error("请提供要解绑的目录: awp skill source remove <dir>");
+    }
+    const absDir = path.resolve(rawDir);
+    const cfg = readUserConfig(homeDir);
+    const before = cfg.skillSources.length;
+    cfg.skillSources = cfg.skillSources.filter((d) => d !== absDir);
+    const removed = cfg.skillSources.length < before;
+    if (removed) {
+      writeUserConfig(homeDir, cfg);
+    }
+    if (opts.json) {
+      console.log(JSON.stringify({ ok: true, dir: absDir, removed }, null, 2));
+    } else {
+      console.log(removed ? `已解绑本地技能源（磁盘原目录已保留）: ${absDir}` : `未在配置中找到该源: ${absDir}`);
+    }
+    return;
+  }
+
+  if (action === "prune") {
+    const cfg = readUserConfig(homeDir);
+    const kept = [];
+    const pruned = [];
+    for (const d of cfg.skillSources) {
+      if (fs.existsSync(d) && Boolean(lstatSafe(d)?.isDirectory())) kept.push(d);
+      else pruned.push(d);
+    }
+    if (pruned.length > 0) {
+      cfg.skillSources = kept;
+      writeUserConfig(homeDir, cfg);
+    }
+    if (opts.json) {
+      console.log(JSON.stringify({ ok: true, pruned, remaining: kept }, null, 2));
+    } else {
+      console.log(`清理失效本地源完成: 移除 ${pruned.length} 项，保留 ${kept.length} 项`);
+      for (const p of pruned) console.log(`- 已移除失效路径: ${p}`);
+    }
+    return;
+  }
+
+  throw new Error(`未知 source 子命令 "${action}"，可选: add, list, remove, prune`);
+}
+
+function cmdLoad(positional, opts) {
+  const query = positional[0];
+  if (!query) {
+    throw new Error("请指定要加载的技能名称或本地目录路径: awp skill load <name|path>");
+  }
+  const targetRoot = path.resolve(opts.target || process.cwd());
+  const homeDir = path.resolve(opts.home || os.homedir());
+
+  const resolved = resolveSkillTargets({
+    targetRoot,
+    homeDir,
+    sourceArg: opts.source,
+    nameArg: query,
+    allFlag: false,
+    includeGlobalClients: true,
+  });
+
+  if (resolved.mode === "direct-bare") {
+    const existingFiles = walkFilesNoFollow(resolved.sourceRoot).files
+      .map((f) => path.relative(resolved.sourceRoot, f).split(path.sep).join("/"))
+      .slice(0, 20);
+    if (opts.json) {
+      console.log(JSON.stringify({
+        ok: false,
+        code: "MISSING_SKILL_MD",
+        dir: resolved.sourceRoot,
+        files: existingFiles,
+        hint: `awp skill wrap "${resolved.sourceRoot}"`,
+      }, null, 2));
+    } else {
+      console.error(`目录 "${resolved.sourceRoot}" 尚无 SKILL.md（未包装为标准技能）。`);
+      console.error(`- 目录现有文件 (${existingFiles.length}): ${existingFiles.join(", ") || "空目录"}`);
+      console.error(`- 建议操作: 运行 \`awp skill wrap "${resolved.sourceRoot}"\` 无损生成标准 SKILL.md 后再加载。`);
+    }
+    process.exit(2);
+  }
+
+  if (resolved.mode === "direct-multi") {
+    if (opts.json) {
+      console.log(JSON.stringify({
+        ok: false,
+        code: "MULTI_SKILL_DIR",
+        dir: resolved.sourceRoot,
+        skills: resolved.entries.map((e) => ({ name: e.name, dir: e.dir, description: e.description })),
+      }, null, 2));
+    } else {
+      console.log(`目录 "${resolved.sourceRoot}" 包含 ${resolved.entries.length} 个技能，请指定其中之一加载：`);
+      for (const e of resolved.entries) {
+        console.log(`- ${e.name}${e.description ? ` — ${e.description}` : ""}`);
+      }
+      console.log(`示例: awp skill load <name> --source "${resolved.sourceRoot}"`);
+    }
+    process.exit(1);
+  }
+
+  if (resolved.mode === "not-found" || resolved.entries.length === 0) {
+    const q = query.toLowerCase();
+    const suggestions = [];
+    const seen = new Set();
+    for (const c of resolved.allCandidates || []) {
+      const hay = `${c.name} ${c.description}`.toLowerCase();
+      if (hay.includes(q) && !seen.has(c.dir)) {
+        seen.add(c.dir);
+        suggestions.push({ name: c.name, scope: c.scope, dir: c.dir, description: c.description });
+      }
+    }
+    if (opts.json) {
+      console.log(JSON.stringify({ ok: false, code: "NOT_FOUND", query, suggestions }, null, 2));
+    } else {
+      console.error(`未找到技能 "${query}"。`);
+      if (suggestions.length > 0) {
+        console.error("相近候选技能：");
+        for (const s of suggestions) {
+          console.error(`- [${s.scope}] ${s.name} (${s.dir})`);
+        }
+      } else {
+        console.error("提示: 可先用 `awp skill source add <本地技能目录>` 绑定目录，或运行 `awp skill search <关键词>`。");
+      }
+    }
+    process.exit(1);
+  }
+
+  const skill = resolved.entries[0];
+  const skillMdPath = path.join(skill.dir, "SKILL.md");
+  const content = readFileBufferChecked(skillMdPath).text;
+  const fm = parseSkillFrontmatter(content);
+  const resources = walkFilesNoFollow(skill.dir).files
+    .map((f) => path.relative(skill.dir, f).split(path.sep).join("/"))
+    .filter((rel) => rel !== "SKILL.md");
+
+  if (opts.json) {
+    console.log(JSON.stringify({
+      ok: true,
+      name: skill.name,
+      frontmatterName: fm.name,
+      description: fm.description,
+      scope: skill.scope || "source",
+      dir: skill.dir,
+      shadowed: skill.shadowed || [],
+      resources,
+      content,
+    }, null, 2));
+    return;
+  }
+
+  console.log(`=== 已加载技能: ${skill.name} ===`);
+  console.log(`- 目录: ${skill.dir}`);
+  console.log(`- 来源: ${skill.scope || "source"}`);
+  if (skill.shadowed && skill.shadowed.length > 0) {
+    console.log(`- 注意: 另有 ${skill.shadowed.length} 个同名技能被高优先级源覆盖（可用 --source 显式指定）:`);
+    for (const sh of skill.shadowed) console.log(`  * [${sh.scope}] ${sh.dir}`);
+  }
+  if (resources.length > 0) {
+    console.log(`- 附带资源 (${resources.length}): ${resources.join(", ")}`);
+  }
+  console.log("\n--- SKILL.md ---");
+  console.log(content.trimEnd());
+}
+
+function cmdSearch(positional, opts) {
+  const keyword = (positional[0] || "").trim();
+  if (!keyword) {
+    throw new Error("请提供搜索关键词: awp skill search <keyword>");
+  }
+  const targetRoot = path.resolve(opts.target || process.cwd());
+  const homeDir = path.resolve(opts.home || os.homedir());
+  const inventory = collectFullInventory({ targetRoot, homeDir, sourceArg: opts.source });
+  const q = keyword.toLowerCase();
+  const matches = inventory.filter((item) =>
+    `${item.name} ${item.description}`.toLowerCase().includes(q),
+  );
+
+  if (opts.json) {
+    console.log(JSON.stringify({ ok: true, keyword, count: matches.length, matches }, null, 2));
+    return;
+  }
+  console.log(`搜索 "${keyword}" 命中 ${matches.length} 项:`);
+  for (const m of matches) {
+    const shortDesc = m.description.length > 64 ? `${m.description.slice(0, 61)}...` : m.description;
+    console.log(`- [${m.scope}] ${m.name} (${m.dir})${shortDesc ? ` — ${shortDesc}` : ""}`);
+  }
+}
+
+function cmdWrap(positional, opts) {
+  const rawDir = positional[0];
+  if (!rawDir) {
+    throw new Error("请指定要包装为标准技能的目录: awp skill wrap <dir>");
+  }
+  const absDir = path.resolve(rawDir);
+  const st = lstatSafe(absDir);
+  if (!st || !st.isDirectory()) {
+    throw new Error(`目标目录不存在: ${absDir}`);
+  }
+  const skillMdPath = path.join(absDir, "SKILL.md");
+  if (lstatSafe(skillMdPath)) {
+    throw new Error(`目录已存在 SKILL.md，无需重复包装: ${skillMdPath}`);
+  }
+
+  const skillName = opts.name ? opts.name.trim() : toValidSkillName(path.basename(absDir));
+  if (!SKILL_NAME_RE.test(skillName)) {
+    throw new Error(`无效技能名 "${skillName}"，必须匹配 ^[a-z0-9]+(?:-[a-z0-9]+)*$`);
+  }
+  const desc = opts.description || `Custom skill ${skillName} wrapped by AWP. Use when the user asks to run or use ${skillName}.`;
+  const existingFiles = walkFilesNoFollow(absDir).files
+    .map((f) => path.relative(absDir, f).split(path.sep).join("/"))
+    .slice(0, 20);
+
+  const lines = [
+    "---",
+    `name: ${skillName}`,
+    `description: ${JSON.stringify(desc)}`,
+    "---",
+    "",
+    `# ${skillName}`,
+    "",
+    "## 目录现有资源",
+    "",
+    ...(existingFiles.length > 0
+      ? existingFiles.map((f) => `- [${f}](${f})`)
+      : ["- （当前目录暂无其他文件，可按需补充 `references/` 或 `scripts/`）"]),
+    "",
+    "## 使用指引",
+    "",
+    "1. 按以上目录资源与用户需求执行任务，保持原脚本与约束完整。",
+    "",
+  ];
+  writeFileExclusive(skillMdPath, lines.join("\n"));
+
+  if (opts.json) {
+    console.log(JSON.stringify({ ok: true, name: skillName, dir: absDir, created: "SKILL.md", existingFiles }, null, 2));
+  } else {
+    console.log(`已无损包装为标准 AWP 技能 "${skillName}": ${skillMdPath}`);
+    console.log(`- 保留现有文件 (${existingFiles.length}): ${existingFiles.join(", ") || "无"}`);
+  }
+}
+
+function cmdSync(positional, opts) {
+  const targetRoot = path.resolve(opts.target || process.cwd());
+  const homeDir = path.resolve(opts.home || os.homedir());
+  const nameArg = positional[0];
+  const resolved = resolveSkillTargets({
+    targetRoot,
+    homeDir,
+    sourceArg: opts.source,
+    nameArg,
+    allFlag: true,
+  });
+
+  if (resolved.entries.length === 0) {
+    throw new Error("未找到可同步的技能（请先用 `awp skill source add <目录>` 绑定本地技能源或传 --source）");
+  }
+
+  const results = [];
+  if (opts["to-project"]) {
+    const projectSkillsRoot = path.join(targetRoot, ".agents", "skills");
+    for (const skill of resolved.entries) {
+      const destDir = path.join(projectSkillsRoot, skill.name);
+      if (fs.existsSync(destDir) && fs.realpathSync(destDir) === fs.realpathSync(skill.dir)) {
+        results.push({ skill: skill.name, target: destDir, status: "skipped-source-self", diffs: [] });
+        continue;
+      }
+      if (!lstatSafe(destDir)) {
+        if (!opts["dry-run"]) copyDirFiltered(skill.dir, destDir);
+        results.push({ skill: skill.name, target: destDir, status: opts["dry-run"] ? "dry-run-installed" : "installed", diffs: [] });
+        continue;
+      }
+      const cmp = compareManifests(collectDirectoryManifest(skill.dir), collectDirectoryManifest(destDir));
+      if (cmp.equal) {
+        results.push({ skill: skill.name, target: destDir, status: "in-sync", diffs: [] });
+        continue;
+      }
+      if (opts["dry-run"]) {
+        results.push({ skill: skill.name, target: destDir, status: "dry-run-updated", diffs: cmp.diffs });
+        continue;
+      }
+      fs.rmSync(destDir, { recursive: true, force: true });
+      copyDirFiltered(skill.dir, destDir);
+      results.push({ skill: skill.name, target: destDir, status: "updated", diffs: cmp.diffs });
+    }
+  } else {
+    const detected = detectClientTargets({
+      homeDir,
+      env: process.env,
+      clientsArg: opts.clients || null,
+      targetsArg: opts.targets || null,
+    });
+    const targetRoots = [];
+    const seen = new Set();
+    for (const c of detected) {
+      if (!c.selected) continue;
+      const norm = path.resolve(c.skillsDir);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      targetRoots.push({ client: c.name, skillsDir: norm });
+    }
+
+    const installMissing = Boolean(opts.force || opts.clients || opts.targets || nameArg);
+    for (const skill of resolved.entries) {
+      const srcManifest = collectDirectoryManifest(skill.dir);
+      for (const t of targetRoots) {
+        const destDir = path.join(t.skillsDir, skill.name);
+        const stat = lstatSafe(destDir);
+        if (!stat) {
+          if (!installMissing) {
+            results.push({ skill: skill.name, client: t.client, target: destDir, status: "not-installed-skipped", diffs: [] });
+            continue;
+          }
+          if (!opts["dry-run"]) {
+            fs.mkdirSync(t.skillsDir, { recursive: true });
+            copyDirFiltered(skill.dir, destDir);
+          }
+          results.push({ skill: skill.name, client: t.client, target: destDir, status: opts["dry-run"] ? "dry-run-installed" : "installed", diffs: [] });
+          continue;
+        }
+        const cmp = compareManifests(srcManifest, collectDirectoryManifest(destDir));
+        if (cmp.equal) {
+          results.push({ skill: skill.name, client: t.client, target: destDir, status: "in-sync", diffs: [] });
+          continue;
+        }
+        if (opts["dry-run"]) {
+          results.push({ skill: skill.name, client: t.client, target: destDir, status: "dry-run-updated", diffs: cmp.diffs });
+          continue;
+        }
+        if (stat.isSymbolicLink()) fs.unlinkSync(destDir);
+        else fs.rmSync(destDir, { recursive: true, force: true });
+        copyDirFiltered(skill.dir, destDir);
+        results.push({ skill: skill.name, client: t.client, target: destDir, status: "updated", diffs: cmp.diffs });
+      }
+    }
+  }
+
+  if (opts.json) {
+    console.log(JSON.stringify({ ok: true, toProject: Boolean(opts["to-project"]), results }, null, 2));
+  } else {
+    console.log(`技能增量同步完成 (${opts["to-project"] ? "项目模式" : `全局模式 home=${homeDir}`}):`);
+    for (const r of results) {
+      const clientTag = r.client ? ` -> ${r.client}` : "";
+      const diffNote = r.diffs.length > 0 ? ` (${r.diffs.join(", ")})` : "";
+      console.log(`- [${r.skill}${clientTag}] ${r.status}${diffNote} -> ${r.target}`);
+    }
+  }
+}
+
 function cmdNew(positional, opts) {
   const name = positional[0];
   if (!name || !SKILL_NAME_RE.test(name)) {
@@ -266,69 +845,61 @@ function cmdNew(positional, opts) {
 
 function cmdList(opts) {
   const targetRoot = path.resolve(opts.target || process.cwd());
-  const sourceRoot = path.resolve(opts.source || path.join(targetRoot, ".agents", "skills"));
   const homeDir = path.resolve(opts.home || os.homedir());
+  const locations = collectFullInventory({ targetRoot, homeDir, sourceArg: opts.source });
 
-  const locations = [];
-  function scanLocation(label, dirPath) {
-    if (!fs.existsSync(dirPath)) return;
-    if (isSingleSkillDir(dirPath)) {
-      const fm = parseSkillFrontmatter(readFileBufferChecked(path.join(dirPath, "SKILL.md")).text);
-      locations.push({ location: label, root: path.dirname(dirPath), name: path.basename(dirPath), symlink: Boolean(lstatSafe(dirPath)?.isSymbolicLink()), description: fm.description || "" });
-      return;
-    }
-    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
-      if (SKILL_IGNORE_NAMES.has(entry.name) || entry.name.startsWith(".")) continue;
-      const full = path.join(dirPath, entry.name);
-      const st = lstatSafe(full);
-      if (!st || (!st.isDirectory() && !st.isSymbolicLink())) continue;
-      const mdPath = path.join(full, "SKILL.md");
-      let desc = "";
-      if (fs.existsSync(mdPath)) {
-        desc = parseSkillFrontmatter(readFileBufferChecked(mdPath).text).description || "";
-      }
-      locations.push({
-        location: label,
-        root: dirPath,
-        name: entry.name,
-        symlink: st.isSymbolicLink(),
-        hasSkillMd: fs.existsSync(mdPath),
-        description: desc,
-      });
-    }
+  const nameMap = new Map();
+  for (const s of locations) {
+    if (!nameMap.has(s.name)) nameMap.set(s.name, new Set());
+    nameMap.get(s.name).add(s.dir);
   }
-
-  scanLocation("project", sourceRoot);
-  const clients = detectClientTargets({ homeDir, env: process.env, clientsArg: "all" });
-  for (const c of clients) {
-    scanLocation(c.name, c.skillsDir);
-  }
+  const duplicateNames = [...nameMap.entries()].filter(([, dirs]) => dirs.size > 1).map(([n]) => n);
 
   if (opts.json) {
-    console.log(JSON.stringify({ ok: true, sourceRoot, homeDir, skills: locations }, null, 2));
+    console.log(JSON.stringify({ ok: true, targetRoot, homeDir, duplicateNames, skills: locations }, null, 2));
     return;
   }
 
-  console.log(`AWP 技能盘点 (project=${sourceRoot}, home=${homeDir})`);
+  console.log(`AWP 技能盘点 (project=${path.join(targetRoot, ".agents", "skills")}, home=${homeDir})`);
   if (locations.length === 0) {
     console.log("- 暂无技能");
     return;
   }
   for (const s of locations) {
-    const tag = s.symlink ? " [symlink]" : "";
     const shortDesc = s.description.length > 64 ? `${s.description.slice(0, 61)}...` : s.description;
-    console.log(`- [${s.location}] ${s.name}${tag}${shortDesc ? ` — ${shortDesc}` : ""}`);
+    console.log(`- [${s.scope}] ${s.name}${shortDesc ? ` — ${shortDesc}` : ""}`);
+  }
+  if (duplicateNames.length > 0) {
+    console.log(`- 提示: 存在多源同名技能 (${duplicateNames.join(", ")})，可用 --source 或直接传路径指定。`);
   }
 }
 
 function cmdCheck(positional, opts) {
   const targetRoot = path.resolve(opts.target || process.cwd());
+  const homeDir = path.resolve(opts.home || os.homedir());
   const resolved = resolveSkillTargets({
     targetRoot,
+    homeDir,
     sourceArg: opts.source,
     nameArg: positional[0],
     allFlag: true,
   });
+
+  if (resolved.mode === "direct-bare") {
+    const bareResult = inspectSingleSkill(path.basename(resolved.sourceRoot), resolved.sourceRoot);
+    if (opts.json) {
+      console.log(JSON.stringify({ ok: false, sourceRoot: resolved.sourceRoot, results: [bareResult] }, null, 2));
+    } else {
+      console.log(`自定义技能体检 (${resolved.sourceRoot})`);
+      console.log(`- ${bareResult.name}: FAIL (errors=${bareResult.errors.length})`);
+      for (const err of bareResult.errors) console.log(`  [ERROR] ${err}`);
+    }
+    process.exit(1);
+  }
+
+  if (resolved.mode === "not-found") {
+    throw new Error(`未找到技能 "${positional[0]}"`);
+  }
 
   if (resolved.entries.length === 0) {
     if (opts.json) {
@@ -360,11 +931,19 @@ function cmdInstall(positional, opts) {
   const homeDir = path.resolve(opts.home || os.homedir());
   const resolved = resolveSkillTargets({
     targetRoot,
+    homeDir,
     sourceArg: opts.source,
     nameArg: positional[0],
     allFlag: Boolean(opts.all),
     requireExplicitSelection: true,
   });
+
+  if (resolved.mode === "direct-bare") {
+    throw new Error(`目录 "${resolved.sourceRoot}" 缺少 SKILL.md，请先运行: awp skill wrap "${resolved.sourceRoot}"`);
+  }
+  if (resolved.mode === "not-found") {
+    throw new Error(`未找到技能 "${positional[0]}"`);
+  }
 
   const detected = detectClientTargets({
     homeDir,
@@ -471,49 +1050,50 @@ function cmdUninstall(positional, opts) {
 }
 
 function cmdAdd(positional, opts) {
-  const name = positional[0];
-  if (!name || !SKILL_NAME_RE.test(name)) {
-    console.error(`ERROR: 请指定有效技能名称，实际收到: "${name || ""}"`);
+  const nameOrPath = positional[0];
+  if (!nameOrPath) {
+    console.error("ERROR: 请指定技能名称或本地技能目录路径");
     process.exit(1);
   }
   const projectRoot = path.resolve(opts.target || process.cwd());
   const homeDir = path.resolve(opts.home || os.homedir());
-  const destDir = path.join(projectRoot, ".agents", "skills", name);
 
-  let srcDir = null;
-  if (opts.source) {
-    const resolvedSrc = path.resolve(opts.source);
-    if (isSingleSkillDir(resolvedSrc) && path.basename(resolvedSrc) === name) {
-      srcDir = resolvedSrc;
-    } else if (fs.existsSync(path.join(resolvedSrc, name, "SKILL.md"))) {
-      srcDir = path.join(resolvedSrc, name);
-    }
-  } else {
-    const clients = detectClientTargets({ homeDir, env: process.env, clientsArg: "all" });
-    for (const c of clients) {
-      const candidate = path.join(c.skillsDir, name);
-      if (fs.existsSync(path.join(candidate, "SKILL.md"))) {
-        srcDir = candidate;
-        break;
-      }
-    }
+  const resolved = resolveSkillTargets({
+    targetRoot: projectRoot,
+    homeDir,
+    sourceArg: opts.source,
+    nameArg: nameOrPath,
+    allFlag: false,
+    includeGlobalClients: true,
+  });
+
+  if (resolved.mode === "direct-bare") {
+    throw new Error(`目录 "${resolved.sourceRoot}" 缺少 SKILL.md，请先运行: awp skill wrap "${resolved.sourceRoot}"`);
+  }
+  if (resolved.mode === "direct-multi") {
+    throw new Error(`"${resolved.sourceRoot}" 包含多个技能，请使用: awp skill add <name> --source "${resolved.sourceRoot}" --target "${projectRoot}"`);
+  }
+  if (resolved.mode === "not-found" || resolved.entries.length === 0) {
+    throw new Error(`未找到可用技能 "${nameOrPath}"（请检查 --source、已绑定本地源或全局技能目录）`);
   }
 
-  if (!srcDir) {
-    console.error(`ERROR: 未找到可用技能 "${name}"（请检查 --source 或全局技能目录）`);
-    process.exit(1);
-  }
-  if (fs.existsSync(destDir) && fs.realpathSync(destDir) === fs.realpathSync(srcDir)) {
-    console.log(`技能 "${name}" 已在目标项目内，跳过自复制。`);
+  const skill = resolved.entries[0];
+  const destDir = path.join(projectRoot, ".agents", "skills", skill.name);
+  if (fs.existsSync(destDir) && fs.realpathSync(destDir) === fs.realpathSync(skill.dir)) {
+    if (opts.json) {
+      console.log(JSON.stringify({ ok: true, name: skill.name, source: skill.dir, target: destDir, created: [], kept: [], diffs: [] }, null, 2));
+    } else {
+      console.log(`技能 "${skill.name}" 已在目标项目内，跳过自复制。`);
+    }
     return;
   }
 
-  const copyRes = copyDirExclusiveWithDiffs(srcDir, destDir);
+  const copyRes = copyDirExclusiveWithDiffs(skill.dir, destDir);
   if (opts.json) {
-    console.log(JSON.stringify({ ok: true, name, source: srcDir, target: destDir, ...copyRes }, null, 2));
+    console.log(JSON.stringify({ ok: true, name: skill.name, source: skill.dir, target: destDir, ...copyRes }, null, 2));
   } else {
-    console.log(`已将技能 "${name}" 无损导入项目: ${destDir}`);
-    console.log(`- 源位置: ${srcDir}`);
+    console.log(`已将技能 "${skill.name}" 无损导入项目: ${destDir}`);
+    console.log(`- 源位置: ${skill.dir}`);
     console.log(`- 新增 (${copyRes.created.length}): ${copyRes.created.join(", ") || "无"}`);
     console.log(`- 保留 (${copyRes.kept.length}): ${copyRes.kept.join(", ") || "无"}`);
     if (copyRes.diffs.length > 0) {
@@ -527,10 +1107,15 @@ function cmdDoctor(positional, opts) {
   const homeDir = path.resolve(opts.home || os.homedir());
   const resolved = resolveSkillTargets({
     targetRoot,
+    homeDir,
     sourceArg: opts.source,
     nameArg: positional[0],
     allFlag: true,
   });
+  if (resolved.mode === "not-found") {
+    throw new Error(`未找到技能 "${positional[0]}"`);
+  }
+
   const detected = detectClientTargets({ homeDir, env: process.env, clientsArg: "all" });
 
   const report = resolved.entries.map((skill) => {
@@ -588,12 +1173,12 @@ function buildBundleInstallSh() {
     "    --force) FORCE=1 ;;",
     "    --dry-run) DRY_RUN=1 ;;",
     "    --uninstall) UNINSTALL=1 ;;",
-    "    --home) shift; HOME_DIR=\"$1\" ;;",
-    "    --home=*) HOME_DIR=\"${1#--home=}\" ;;",
-    "    --clients) shift; CLIENTS_ARG=\"$1\" ;;",
-    "    --clients=*) CLIENTS_ARG=\"${1#--clients=}\" ;;",
-    "    --targets) shift; TARGETS_ARG=\"$1\" ;;",
-    "    --targets=*) TARGETS_ARG=\"${1#--targets=}\" ;;",
+    '    --home) shift; HOME_DIR="$1" ;;',
+    '    --home=*) HOME_DIR="${1#--home=}" ;;',
+    '    --clients) shift; CLIENTS_ARG="$1" ;;',
+    '    --clients=*) CLIENTS_ARG="${1#--clients=}" ;;',
+    '    --targets) shift; TARGETS_ARG="$1" ;;',
+    '    --targets=*) TARGETS_ARG="${1#--targets=}" ;;',
     "    --help|-h)",
     '      echo "Usage: sh install.sh [--force] [--dry-run] [--uninstall] [--home DIR] [--clients LIST] [--targets LIST]"',
     "      exit 0",
@@ -776,14 +1361,16 @@ function cmdBundle(positional, opts) {
     process.exit(1);
   }
   const targetRoot = path.resolve(opts.target || process.cwd());
+  const homeDir = path.resolve(opts.home || os.homedir());
   const resolved = resolveSkillTargets({
     targetRoot,
+    homeDir,
     sourceArg: opts.source,
     nameArg: positional[0],
     allFlag: Boolean(opts.all),
     requireExplicitSelection: true,
   });
-  if (resolved.entries.length === 0) {
+  if (resolved.mode === "not-found" || resolved.entries.length === 0) {
     console.error(`ERROR: 未找到可打包的技能: ${resolved.sourceRoot}`);
     process.exit(1);
   }
@@ -855,9 +1442,14 @@ function main() {
 
   const { opts, positional } = parseArgs(
     args.slice(1),
-    new Set(["target", "source", "home", "clients", "targets", "description", "out"]),
+    new Set(["target", "source", "home", "clients", "targets", "description", "out", "name"]),
   );
 
+  if (sub === "source") return cmdSource(positional, opts);
+  if (sub === "load") return cmdLoad(positional, opts);
+  if (sub === "search") return cmdSearch(positional, opts);
+  if (sub === "wrap") return cmdWrap(positional, opts);
+  if (sub === "sync") return cmdSync(positional, opts);
   if (sub === "new") return cmdNew(positional, opts);
   if (sub === "list") return cmdList(opts);
   if (sub === "check") return cmdCheck(positional, opts);

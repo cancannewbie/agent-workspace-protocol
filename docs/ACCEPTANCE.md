@@ -157,3 +157,15 @@
   - `remote-install.sh`（纯 LF、`bash -n` 0 语法错误）与 `remote-install.ps1`（PowerShell AST 0 解析错误）语法检查通过。
   - `npm test`（`node tests/run-all.mjs`）：`11/11` 全部通过；`cli.mjs doctor`（`v0.2.0`）：本机 3 个全局副本全部 `in-sync`。
   - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.2.0.tgz` 预览正常（含 `scripts/remote-install.sh` 与 `scripts/remote-install.ps1`），全仓脱敏审计 0 泄漏。
+
+## 2026-12-10 本地技能目录绑定、加载与全边界验收（TASK-010 · v0.3.0）
+
+- **日期与环境**：`2026-12-10`，Windows 11，Node.js `v24.22.2`
+- **新增与升级内容**：
+  - 在 [_shared.mjs](../.agents/skills/awp/scripts/_shared.mjs) 新增用户级技能源配置（`~/.awp/config.json`，不污染业务项目）与多形态目录发现 `discoverSkillsInDir`（单技能、扁平库、最多 3 层嵌套分类）。
+  - 在 [skill.mjs](../.agents/skills/awp/scripts/skill.mjs) 新增 `source add/list/remove/prune`、`load <name|path>`（支持裸目录退出码 `2` 引导 `wrap`、未命中模糊候选退出码 `1`、同名阴影提醒）、`search`、`wrap`、`sync`，并让 `list`/`check`/`install`/`add`/`doctor`/`bundle` 全面支持直接传路径与绑定源自动解析；另在 [init.mjs](../.agents/skills/awp/scripts/init.mjs) 修复了并发临时 `.tmp` 文件竞态窗口。
+  - 升级 [SKILL.md](../.agents/skills/awp/SKILL.md)（30 行）、[WORKFLOWS.md](../.agents/skills/awp/references/WORKFLOWS.md)、[README.md](../README.md)、[QUICK_START.md](../docs/QUICK_START.md)、[SCENARIOS.md](../tests/SCENARIOS.md)、[package.json](../package.json)、[cli.mjs](../.agents/skills/awp/scripts/cli.mjs) 与 [CHANGELOG.md](../CHANGELOG.md) 至 `0.3.0`。
+- **验证结果**：
+  - `npm test`（`node tests/run-all.mjs`）：`12/12` 全部通过（新增 `T12` 覆盖单技能/嵌套/同名/裸目录发现、`load` 名称与路径加载、`wrap` 无损包装、`search`、`sync` 增量同步、`source remove/prune` 与配置零泄漏）。
+  - `install.mjs --force` + `cli.mjs doctor`（`v0.3.0`）：本机 `~/.agents/skills/awp`、`~/.codex/skills/awp`、`~/.claude/skills/awp` 共 20 个文件全部 `in-sync`。
+  - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.3.0.tgz`（40 个发行文件）预览通过，全仓脱敏审计 0 泄漏。

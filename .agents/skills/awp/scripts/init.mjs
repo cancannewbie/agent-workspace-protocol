@@ -57,7 +57,7 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
   }
 
   if (awpStat && awpStat.isDirectory()) {
-    const entries = fs.readdirSync(awpDir);
+    const entries = fs.readdirSync(awpDir).filter((name) => !name.endsWith(".tmp"));
     if (entries.length > 0 && !adoptPartial) {
       return {
         ok: false,

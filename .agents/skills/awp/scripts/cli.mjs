@@ -14,7 +14,7 @@ import {
 import { SKILL_ROOT, detectClientTargets } from "./install.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_VERSION = "0.2.0";
+const CLI_VERSION = "0.3.0";
 
 function printHelp() {
   console.log(`AWP CLI v${CLI_VERSION} (零依赖跨平台入口)
@@ -27,7 +27,7 @@ function printHelp() {
   check      校验工作区结构、Schema、ID 一致性、大小写与相对链接 (转发 check.mjs)
   archive    归档当前已完成任务并重算相对链接 (转发 archive.mjs)
   install    同步全局 AWP Skill 到各客户端目录 (转发 install.mjs)
-  skill      管理自定义技能 (new/list/check/install/uninstall/add/doctor/bundle)
+  skill      管理本地技能目录与加载技能 (source/load/search/wrap/sync/new/list/check/install/add/doctor/bundle)
   doctor     检查跨平台运行环境与全局 AWP Skill 副本一致性
   bundle     导出脱离源仓库的独立离线便携包目录
   --help     显示此帮助信息

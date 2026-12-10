@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0] - 2026-12-10
+
+### Added
+
+- **本地技能目录绑定与加载（`awp skill source / load / search / wrap / sync`）**：
+  - 支持通过 `awp skill source add <dir>` 将任意本地目录（单技能、标准技能库、最多 3 层嵌套分类目录）登记至用户级 `~/.awp/config.json`（不向业务项目写入本机路径），并支持 `AWP_SKILL_SOURCES` 环境变量与 `source list / remove / prune`。
+  - 新增 `awp skill load <name|path>`（支持名称命中、直接传路径、同名阴影提醒、未命中模糊候选与无 `SKILL.md` 裸目录退出码 `2` 提示）、`search <keyword>`、`wrap <dir>`（无损生成标准 `SKILL.md`）以及 `sync`（按 SHA-256 增量同步至全局客户端或 `--to-project` 项目）。
+  - 既有 `list`/`check`/`install`/`add`/`doctor`/`bundle` 全部支持直接传路径与自动读取已绑定本地源，新增 `T12` 自动化验收用例。
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

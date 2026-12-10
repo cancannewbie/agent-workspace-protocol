@@ -94,18 +94,26 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 
 ---
 
-## 管理你自己创建的自定义技能（AWP-005）
+## 管理本地技能目录与加载你的技能（AWP-005）
 
-安装好全局 `awp` 命令后，可直接用来创建、体检、跨客户端同步或打包你自己的技能（未全局安装时，也可在克隆目录内用 `node .agents/skills/awp/scripts/cli.mjs` 替代 `awp`）：
+安装好全局 `awp` 命令后，你可以把本地任意位置的技能目录交给 AWP 统一加载、搜索、包装与增量同步（本地源列表保存在 `~/.awp/config.json`，不会泄漏到业务项目中）：
 
 ```sh
-awp skill new my-skill --with-scripts              # 创建规范技能骨架
-awp skill list                                     # 盘点项目与本机全部客户端技能
-awp skill check --source <你的技能目录>              # 校验 frontmatter/大小写/断链
-awp skill install --all --source <目录> --force     # 同步至多客户端全局目录
-awp skill doctor --source <你的技能目录>             # 核验全局副本 SHA-256 一致性
-awp skill add my-skill --target <业务项目>           # 无损引入到业务项目
-awp skill bundle --all --source <目录> --out ./my-skills-bundle  # 导出无 Node.js 离线便携包
+# 1. 绑定你的本地技能目录（支持单技能、技能库或嵌套分类目录；也可用环境变量 AWP_SKILL_SOURCES）
+awp skill source add <你的本地技能目录>
+
+# 2. 用 AWP 加载技能（按名称从绑定源加载，或直接传入本地路径；在智能体中也可直接说“使用 AWP 加载技能 <名称或路径>”）
+awp skill load <技能名或本地路径>
+
+# 3. 如果目录里还没有 SKILL.md，无损一键包装后再加载
+awp skill wrap <你的脚本或文档目录>
+
+# 4. 模糊搜索 / 规范体检 / 一键增量同步到各客户端 / 引入项目 / 导出离线便携包
+awp skill search <关键词>
+awp skill check <技能名或目录>
+awp skill sync                                     # 源目录改了代码后，按 SHA-256 增量同步到各客户端
+awp skill add <技能名或路径> --target <业务项目>     # 无损引入到某个业务项目
+awp skill bundle --all --out ./my-skills-bundle    # 导出含无 Node.js 安装器的离线便携包
 ```
 
 ---
@@ -113,7 +121,7 @@ awp skill bundle --all --source <目录> --out ./my-skills-bundle  # 导出无 N
 ## 仓库开发与自测
 
 ```sh
-npm test            # 运行 T01~T11 全套跨平台自动化验收
+npm test            # 运行 T01~T12 全套跨平台自动化验收
 npm run awp:check   # 校验当前工作区结构、Schema、ID 一致性、大小写与相对链接
 npm run awp:doctor  # 核验全局 Skill 副本与源包是否 byte-for-byte 一致
 ```

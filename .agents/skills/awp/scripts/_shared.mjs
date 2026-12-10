@@ -566,3 +566,105 @@ export function walkFilesNoFollow(rootDir, { skipDirs = new Set([".git", "node_m
   visit(rootDir);
   return { files, symlinks };
 }
+
+export function splitPathList(raw) {
+  if (!raw || !String(raw).trim()) return [];
+  const text = String(raw);
+  const sep = text.includes(",") ? "," : path.delimiter;
+  return text
+    .split(sep)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => path.resolve(s));
+}
+
+export function getUserConfigPath(homeDir) {
+  return path.join(path.resolve(homeDir), ".awp", "config.json");
+}
+
+export function readUserConfig(homeDir) {
+  const cfgPath = getUserConfigPath(homeDir);
+  if (!fs.existsSync(cfgPath)) {
+    return { version: 1, skillSources: [] };
+  }
+  try {
+    const parsed = JSON.parse(readFileBufferChecked(cfgPath).text);
+    const sources = Array.isArray(parsed.skillSources)
+      ? parsed.skillSources.filter((s) => typeof s === "string" && s.trim()).map((s) => path.resolve(s))
+      : [];
+    return {
+      version: typeof parsed.version === "number" ? parsed.version : 1,
+      skillSources: [...new Set(sources)],
+    };
+  } catch (err) {
+    throw new Error(`用户配置文件损坏 (${cfgPath}): ${err.message}`);
+  }
+}
+
+export function writeUserConfig(homeDir, config) {
+  const cfgPath = getUserConfigPath(homeDir);
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  const payload = {
+    version: 1,
+    skillSources: [...new Set((config.skillSources || []).map((s) => path.resolve(s)))],
+  };
+  writeUtf8NoBom(cfgPath, `${JSON.stringify(payload, null, 2)}\n`);
+  return cfgPath;
+}
+
+export function toValidSkillName(rawName) {
+  const normalized = String(rawName || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return SKILL_NAME_RE.test(normalized) ? normalized : "custom-skill";
+}
+
+/**
+ * Discover skills inside a local directory across single-skill, flat library, or nested category layouts.
+ */
+export function discoverSkillsInDir(dirPath, { maxDepth = 3 } = {}) {
+  const resolvedRoot = path.resolve(dirPath);
+  const rootStat = lstatSafe(resolvedRoot);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    return [];
+  }
+
+  const found = [];
+  function visit(currentDir, depth) {
+    const skillMd = path.join(currentDir, "SKILL.md");
+    const mdStat = lstatSafe(skillMd);
+    if (mdStat && !mdStat.isSymbolicLink() && mdStat.isFile()) {
+      const text = readFileBufferChecked(skillMd).text;
+      const fm = parseSkillFrontmatter(text);
+      const dirName = path.basename(currentDir);
+      found.push({
+        name: dirName,
+        frontmatterName: fm.name,
+        description: fm.description || "",
+        dir: currentDir,
+        hasSkillMd: true,
+      });
+      return;
+    }
+
+    if (depth >= maxDepth) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (SKILL_IGNORE_NAMES.has(entry.name) || entry.name.startsWith(".")) continue;
+      const subDir = path.join(currentDir, entry.name);
+      const st = lstatSafe(subDir);
+      if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+      visit(subDir, depth + 1);
+    }
+  }
+
+  visit(resolvedRoot, 0);
+  found.sort((a, b) => a.name.localeCompare(b.name) || a.dir.localeCompare(b.dir));
+  return found;
+}

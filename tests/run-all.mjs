@@ -420,6 +420,118 @@ async function main() {
     assert.ok(fs.existsSync(path.join(simHome, ".codex", "skills", "keep-other", "SKILL.md")));
   });
 
+  // T12 本地技能目录绑定、加载、模糊搜索、包装与增量同步
+  test("T12 本地技能目录绑定与加载", () => {
+    const t12 = path.join(tmpRoot, "t12-local-sources");
+    const simHome = path.join(t12, "home");
+    fs.mkdirSync(path.join(simHome, ".codex"), { recursive: true });
+    const cleanEnv = { ...process.env, AWP_SKILL_SOURCES: "" };
+
+    // 1. 单技能目录、多层分类库、同名第二源、裸目录
+    const singleDir = path.join(t12, "single-skill");
+    fs.mkdirSync(path.join(singleDir, "scripts"), { recursive: true });
+    fs.writeFileSync(
+      path.join(singleDir, "SKILL.md"),
+      "---\nname: single-skill\ndescription: Single local skill for testing\n---\n\n# single-skill\n",
+      "utf8",
+    );
+    fs.writeFileSync(path.join(singleDir, "scripts", "helper.mjs"), "console.log('single');\n", "utf8");
+
+    const libDir1 = path.join(t12, "lib-one");
+    const nestedDir = path.join(libDir1, "cat-a", "nested-skill");
+    fs.mkdirSync(nestedDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(nestedDir, "SKILL.md"),
+      "---\nname: nested-skill\ndescription: Nested category skill keyword-alpha\n---\n\n# nested-skill\n",
+      "utf8",
+    );
+    const shared1 = path.join(libDir1, "shared-tool");
+    fs.mkdirSync(shared1, { recursive: true });
+    fs.writeFileSync(path.join(shared1, "SKILL.md"), "---\nname: shared-tool\ndescription: From lib1\n---\n\nlib1\n", "utf8");
+
+    const libDir2 = path.join(t12, "lib-two");
+    const shared2 = path.join(libDir2, "shared-tool");
+    fs.mkdirSync(shared2, { recursive: true });
+    fs.writeFileSync(path.join(shared2, "SKILL.md"), "---\nname: shared-tool\ndescription: From lib2\n---\n\nlib2\n", "utf8");
+
+    const bareDir = path.join(t12, "bare-folder");
+    fs.mkdirSync(bareDir, { recursive: true });
+    fs.writeFileSync(path.join(bareDir, "tool.mjs"), "console.log('bare');\n", "utf8");
+    fs.writeFileSync(path.join(bareDir, "notes.md"), "# notes\n", "utf8");
+
+    // 2. source add / source list
+    for (const src of [singleDir, libDir1, libDir2]) {
+      const addRes = JSON.parse(runNode(SKILL_JS, ["source", "add", src, "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+      assert.equal(addRes.ok, true);
+    }
+    const listSrc = JSON.parse(runNode(SKILL_JS, ["source", "list", "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(listSrc.sources.length, 3);
+    assert.equal(listSrc.sources.find((s) => s.dir === path.resolve(libDir1)).skills.length, 2);
+
+    // 3. load 按名称（多层嵌套）与按直接路径
+    const loadByName = JSON.parse(runNode(SKILL_JS, ["load", "nested-skill", "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(loadByName.ok, true);
+    assert.equal(loadByName.name, "nested-skill");
+    assert.ok(loadByName.content.includes("# nested-skill"));
+
+    const loadByPath = JSON.parse(runNode(SKILL_JS, ["load", singleDir, "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(loadByPath.ok, true);
+    assert.ok(loadByPath.resources.includes("scripts/helper.mjs"));
+
+    // 4. load 裸目录返回退出码 2 -> wrap 无损包装 -> check & load 通过
+    const bareLoad = runNode(SKILL_JS, ["load", bareDir, "--home", simHome, "--json"], { env: cleanEnv });
+    assert.equal(bareLoad.status, 2);
+    assert.equal(JSON.parse(bareLoad.stdout).code, "MISSING_SKILL_MD");
+
+    const wrapRes = JSON.parse(runNode(SKILL_JS, ["wrap", bareDir, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(wrapRes.ok, true);
+    assert.equal(fs.readFileSync(path.join(bareDir, "tool.mjs"), "utf8"), "console.log('bare');\n");
+    assert.equal(runNode(SKILL_JS, ["check", bareDir], { env: cleanEnv }).status, 0);
+    assert.equal(runNode(SKILL_JS, ["load", bareDir, "--json"], { env: cleanEnv }).status, 0);
+
+    // 5. search 模糊命中 & 同名冲突消歧
+    const searchRes = JSON.parse(runNode(SKILL_JS, ["search", "keyword-alpha", "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(searchRes.matches.some((m) => m.name === "nested-skill"), true);
+
+    const loadShared = JSON.parse(runNode(SKILL_JS, ["load", "shared-tool", "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(loadShared.shadowed.length, 1);
+    assert.ok(loadShared.content.includes("lib1"));
+
+    const loadShared2 = JSON.parse(runNode(SKILL_JS, ["load", "shared-tool", "--source", libDir2, "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(loadShared2.shadowed.length, 0);
+    assert.ok(loadShared2.content.includes("lib2"));
+
+    // 6. sync 增量同步修改至全局客户端
+    assert.equal(runNode(SKILL_JS, ["install", "nested-skill", "--home", simHome], { env: cleanEnv }).status, 0);
+    fs.appendFileSync(path.join(nestedDir, "SKILL.md"), "\nextra sync line\n", "utf8");
+    const syncRes = JSON.parse(runNode(SKILL_JS, ["sync", "nested-skill", "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(syncRes.results.some((r) => r.client === "codex" && r.status === "updated"), true);
+    const docAfterSync = JSON.parse(runNode(SKILL_JS, ["doctor", "nested-skill", "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(docAfterSync.skills[0].clients.find((c) => c.client === "codex").status, "in-sync");
+
+    // 7. source remove（不删磁盘）与 prune（清理失效源）
+    const rmRes = JSON.parse(runNode(SKILL_JS, ["source", "remove", libDir2, "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(rmRes.removed, true);
+    assert.ok(fs.existsSync(path.join(shared2, "SKILL.md")));
+
+    const deadDir = path.join(t12, "dead-source");
+    fs.mkdirSync(deadDir);
+    assert.equal(runNode(SKILL_JS, ["source", "add", deadDir, "--home", simHome], { env: cleanEnv }).status, 0);
+    fs.rmSync(deadDir, { recursive: true, force: true });
+    const pruneRes = JSON.parse(runNode(SKILL_JS, ["source", "prune", "--home", simHome, "--json"], { env: cleanEnv }).stdout);
+    assert.equal(pruneRes.pruned.length, 1);
+
+    // 8. 验证配置仅存用户目录且业务项目无本机路径泄漏
+    assert.ok(fs.existsSync(path.join(simHome, ".awp", "config.json")));
+    const bizProj = path.join(t12, "biz-proj");
+    assert.equal(runNode(INIT_JS, ["--target", bizProj]).status, 0);
+    assert.equal(runNode(SKILL_JS, ["add", "nested-skill", "--target", bizProj, "--home", simHome], { env: cleanEnv }).status, 0);
+    const bizChk = JSON.parse(runNode(CHECK_JS, ["--target", bizProj, "--json"]).stdout);
+    assert.equal(bizChk.ok, true);
+    assert.equal(bizChk.errors.length, 0);
+    assert.equal(fs.existsSync(path.join(bizProj, ".awp", "config.json")), false);
+  });
+
   let passed = 0;
   try {
     for (const t of tests) {

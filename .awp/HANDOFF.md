@@ -1,7 +1,7 @@
 # 任务交接
 
-- 任务 ID：TASK-009
-- 实际进度：已完成 GitHub 远程一键直装脚本（[remote-install.sh](../scripts/remote-install.sh)、[remote-install.ps1](../scripts/remote-install.ps1)）、[README.md](../README.md) 与 [QUICK_START.md](../docs/QUICK_START.md) 重构、[CHANGELOG.md](../CHANGELOG.md) / [package.json](../package.json) / [cli.mjs](../.agents/skills/awp/scripts/cli.mjs) 升级至 `0.2.0`，并同步本机全局 Skill 副本。
-- 验证及结果：详见 [本地验收结果](../docs/ACCEPTANCE.md)。`npm test` 11/11 全绿；`cli.mjs doctor` 全 `in-sync`；`npm pack --dry-run` 正常；全仓脱敏审计 0 泄漏。
-- 未完成项：无（即将提交并推送 `v0.2.0` 至 GitHub 后进行端到端远程实测）。
-- 下一步：提交 `v0.2.0`、推送 `main` 与 `v0.2.0` 标签、创建 GitHub Release，并真实从 GitHub 运行 `irm ... | iex` 验证安装。
+- 任务 ID：TASK-010
+- 实际进度：已完成本地技能目录注册（`~/.awp/config.json`）、多形态发现、`awp skill source / load / search / wrap / sync`、全命令直接传路径与绑定源自动解析、[SKILL.md](../.agents/skills/awp/SKILL.md) 与文档更新，并升级至 `v0.3.0`（含 `T12` 自动化用例及 `init.mjs` 并发临时文件竞态修复）。
+- 验证及结果：详见 [本地验收结果](../docs/ACCEPTANCE.md)。`npm test` 12/12 全绿；`cli.mjs doctor`（`v0.3.0`）3 个全局副本全部 `in-sync`；`npm pack --dry-run`（40 个发行文件）通过；全仓脱敏审计 0 泄漏。
+- 未完成项：无。
+- 下一步：推送 `v0.3.0` 至 GitHub Release 后，用户即可通过 `awp skill source add <本地目录>` 与 `awp skill load <名称|路径>` 统一管理本地技能。

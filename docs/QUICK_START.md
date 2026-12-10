@@ -57,15 +57,15 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 - **环境变量定制**：支持 `CODEX_HOME`、`CLAUDE_CONFIG_DIR` 与 `AWP_SKILL_TARGETS`（多路径用逗号或系统路径分隔符分隔）。
 - **显式筛选/自定义目标**：`--clients agents,codex,claude,cursor,gemini,all` 或 `--targets <目录1,目录2>`。
 - **健康检查与卸载**：`awp doctor` 检查全局副本是否与源一致；`awp install --uninstall` 仅卸载 `awp`，不影响其他技能。
-- **管理你自己创建的自定义技能（AWP-005）**：
+- **管理你自己的本地技能目录与加载技能（AWP-005）**：
   ```sh
-  awp skill new my-skill --with-scripts
-  awp skill list
-  awp skill check --source <你的技能目录>
-  awp skill install --all --source <你的技能目录> --force
-  awp skill doctor --source <你的技能目录>
-  awp skill add my-skill --target <业务项目>
-  awp skill bundle --all --source <你的技能目录> --out ./my-skills-bundle
+  awp skill source add <你的本地技能目录>    # 绑定本地技能目录（配置存 ~/.awp/config.json）
+  awp skill load <技能名或本地路径>          # 加载技能正文与附带资源（会话中可直接说“使用 AWP 加载技能 ...”）
+  awp skill wrap <裸目录>                    # 若目录下暂无 SKILL.md，无损一键生成后再加载
+  awp skill search <关键词>                  # 跨绑定源、项目与全局模糊搜索技能
+  awp skill sync                             # 按 SHA-256 增量同步本地源变更到各客户端（加 --to-project 同步进项目）
+  awp skill add <技能名或路径> --target <业务项目>
+  awp skill bundle --all --out ./my-skills-bundle
   ```
 
 ## 二、常用 8 条自然语言指令
