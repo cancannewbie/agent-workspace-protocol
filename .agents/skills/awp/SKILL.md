@@ -14,7 +14,7 @@ description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace 
 - **L0 零写入**：纯问答、只读查看或无新结论 → 不改 `.awp/`，保持静默；
 - **L1 轻量落盘**：实质推进（新需求/改代码/决策/验收） → 动代码前先拆 `- [ ]` 执行清单落盘 `TASK.md` 与初始 `HANDOFF.md`，按清单逐项勾选 `- [x]` 并刷新检查点以防中途中断，末尾附 1 行 `[AWP]` 状态；
 - **L2 克制记忆**：仅跨任务可复用结论写入 `.awp/memory/` 并登记 `INDEX.md`。通过 `cli.mjs autopilot <on|off|status>` 随时切换；
-- **技能自动路由**：对话中提到加载、搜索、引入、同步或管理技能（无需提及 AWP）时，自动调用 `awp skill` / [skill.mjs](scripts/skill.mjs) 链路处理。
+- **技能自动路由（默认项目内管理）**：对话中提到安装、加载、搜索、引入、同步或管理技能（无需提及 AWP）时，自动调用 `awp skill` / [skill.mjs](scripts/skill.mjs) 链路处理；安装/引入默认落盘到当前项目 `.agents/skills/<name>/`，禁止未指定时只装客户端私有全局目录或因全局已有同名技能而跳过项目内安装。
 
 ## 工作区指令路由
 

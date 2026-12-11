@@ -595,6 +595,8 @@ async function main() {
     assert.ok(agentsTxt.includes("写前拆清单"));
     assert.ok(agentsTxt.includes("可勾选执行清单"));
     assert.ok(agentsTxt.includes("技能自动路由"));
+    assert.ok(agentsTxt.includes("默认项目内管理"));
+    assert.ok(agentsTxt.includes("跳过项目内安装"));
     const initTaskTxt = fs.readFileSync(path.join(dir, ".awp", "TASK.md"), "utf8");
     assert.ok(initTaskTxt.includes("执行清单"));
 
@@ -610,6 +612,8 @@ async function main() {
     assert.ok(mergedAgentsTxt.includes("写前拆清单"));
     assert.ok(mergedAgentsTxt.includes("可勾选执行清单"));
     assert.ok(mergedAgentsTxt.includes("技能自动路由"));
+    assert.ok(mergedAgentsTxt.includes("默认项目内管理"));
+    assert.ok(mergedAgentsTxt.includes("跳过项目内安装"));
 
     // 2. --no-autopilot 与 --no-claude-md
     const dirNoAuto = path.join(tmpRoot, "t13-no-auto");
