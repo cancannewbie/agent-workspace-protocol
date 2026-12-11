@@ -592,9 +592,11 @@ async function main() {
     const agentsTxt = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
     assert.ok(agentsTxt.includes("无需提及 AWP"));
     assert.ok(agentsTxt.includes("主动询问"));
-    assert.ok(agentsTxt.includes("写前建档"));
-    assert.ok(agentsTxt.includes("改动业务代码前先落盘"));
+    assert.ok(agentsTxt.includes("写前拆清单"));
+    assert.ok(agentsTxt.includes("可勾选执行清单"));
     assert.ok(agentsTxt.includes("技能自动路由"));
+    const initTaskTxt = fs.readFileSync(path.join(dir, ".awp", "TASK.md"), "utf8");
+    assert.ok(initTaskTxt.includes("执行清单"));
 
     const mergeDir = path.join(tmpRoot, "t13-merge-agents");
     fs.mkdirSync(mergeDir, { recursive: true });
@@ -605,8 +607,8 @@ async function main() {
     assert.ok(mergedAgentsTxt.includes("保留原有内容。"));
     assert.ok(mergedAgentsTxt.includes("无需提及 AWP"));
     assert.ok(mergedAgentsTxt.includes("主动询问"));
-    assert.ok(mergedAgentsTxt.includes("写前建档"));
-    assert.ok(mergedAgentsTxt.includes("改动业务代码前先落盘"));
+    assert.ok(mergedAgentsTxt.includes("写前拆清单"));
+    assert.ok(mergedAgentsTxt.includes("可勾选执行清单"));
     assert.ok(mergedAgentsTxt.includes("技能自动路由"));
 
     // 2. --no-autopilot 与 --no-claude-md
