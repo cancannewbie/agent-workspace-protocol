@@ -16,6 +16,7 @@ import {
   readFileBufferChecked,
   sha256Buffer,
   toProjectId,
+  upgradeAgentsAutopilotSection,
   writeFileExclusive,
   writeUtf8NoBom,
 } from "./_shared.mjs";
@@ -28,7 +29,12 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
   const awpDir = path.join(targetRoot, ".awp");
   const awpStat = lstatSafe(awpDir);
   if (awpStat && (awpStat.isSymbolicLink() || !awpStat.isDirectory())) {
-    return { ok: true, skipAwpBranch: true, conflict: `.awp 路径存在类型冲突或符号链接，已跳过 .awp 分支` };
+    return {
+      ok: true,
+      skipAwpBranch: true,
+      hasExistingWorkspace: false,
+      conflict: `.awp 路径存在类型冲突或符号链接，已跳过 .awp 分支`,
+    };
   }
 
   const wsPath = path.join(awpDir, "workspace.json");
@@ -75,9 +81,9 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
         reason: `workspace.json autopilot 必须为布尔值（当前为 ${typeof parsed.autopilot}），已进入只读排查。`,
       };
     }
-    return { ok: true, skipAwpBranch: false };
+    return { ok: true, skipAwpBranch: false, hasExistingWorkspace: true };
   }
-  return { ok: true, skipAwpBranch: false };
+  return { ok: true, skipAwpBranch: false, hasExistingWorkspace: false };
 }
 
 function ensureDirSafe(dirPath, relDisplay, report) {
@@ -114,7 +120,7 @@ function ensureFileFromBuffer(filePath, relDisplay, buf, report) {
   return "kept";
 }
 
-function copySkillPackage(targetRoot, report) {
+function copySkillPackage(targetRoot, report, { allowUpdate = false } = {}) {
   const destSkillRoot = path.join(targetRoot, ".agents", "skills", "awp");
   if (fs.existsSync(destSkillRoot) && fs.realpathSync(destSkillRoot) === fs.realpathSync(SKILL_ROOT)) {
     report.skillCopy = "skipped-same-path";
@@ -140,7 +146,14 @@ function copySkillPackage(targetRoot, report) {
       if (status === "kept") {
         const destBuf = fs.readFileSync(destPath);
         if (sha256Buffer(srcBuf) !== sha256Buffer(destBuf)) {
-          report.skillDiffs.push(relDisplay);
+          if (allowUpdate) {
+            fs.writeFileSync(destPath, srcBuf);
+            const keptIdx = report.kept.lastIndexOf(relDisplay);
+            if (keptIdx !== -1) report.kept.splice(keptIdx, 1);
+            report.updated.push(relDisplay);
+          } else {
+            report.skillDiffs.push(relDisplay);
+          }
         }
       }
     }
@@ -152,7 +165,7 @@ function copySkillPackage(targetRoot, report) {
       copyTree(srcItem, path.join(destSkillRoot, item), `.agents/skills/awp/${item}`);
     }
   }
-  report.skillCopy = "done";
+  report.skillCopy = allowUpdate ? "upgraded" : "done";
 }
 
 function main() {
@@ -186,10 +199,12 @@ function main() {
 
   const report = {
     ok: true,
+    mode: pre.hasExistingWorkspace ? "upgrade" : "init",
     target: targetRoot,
     projectId,
     autopilot: !opts["no-autopilot"],
     created: [],
+    updated: [],
     kept: [],
     conflicts: [],
     agentsEntryGap: false,
@@ -233,10 +248,13 @@ function main() {
   // 4. .agents/skills/ 目录
   const agentsDir = path.join(targetRoot, ".agents");
   let skillsDirReady = false;
+  let hasExistingSkillDir = false;
   if (ensureDirSafe(agentsDir, ".agents", report)) {
     const skillsDir = path.join(agentsDir, "skills");
     skillsDirReady = ensureDirSafe(skillsDir, ".agents/skills", report);
-    if (skillsDirReady && !opts["copy-skill"]) {
+    const existingSkillStat = lstatSafe(path.join(skillsDir, "awp"));
+    hasExistingSkillDir = Boolean(existingSkillStat && existingSkillStat.isDirectory() && !existingSkillStat.isSymbolicLink());
+    if (skillsDirReady && !opts["copy-skill"] && !hasExistingSkillDir) {
       const existingSkills = fs.readdirSync(skillsDir).filter((name) => !name.endsWith(".tmp"));
       if (existingSkills.length === 0) {
         ensureFileFromBuffer(path.join(skillsDir, ".gitkeep"), ".agents/skills/.gitkeep", Buffer.alloc(0), report);
@@ -244,13 +262,26 @@ function main() {
     }
   }
 
-  // 5. 根 AGENTS.md（默认保留原字节；传 --merge-agents 时幂等追加入口）
+  // 5. 根 AGENTS.md（已有工作区记录时原地升级 Autopilot 区块，不触碰其余自定义内容；否则保留原字节）
   const agentsMdPath = path.join(targetRoot, "AGENTS.md");
   const agentsMdBuf = fs.readFileSync(path.join(TEMPLATE_ROOT, "AGENTS.md"));
   const agentsStatus = ensureFileFromBuffer(agentsMdPath, "AGENTS.md", agentsMdBuf, report);
   if (agentsStatus === "kept") {
     const existingText = readFileBufferChecked(agentsMdPath).text;
-    if (!hasAwpEntryHints(existingText)) {
+    let handledByUpgrade = false;
+    if (report.mode === "upgrade") {
+      const upgraded = upgradeAgentsAutopilotSection(existingText);
+      if (upgraded.recognized) {
+        handledByUpgrade = true;
+        if (upgraded.changed) {
+          writeUtf8NoBom(agentsMdPath, upgraded.text);
+          const keptIdx = report.kept.lastIndexOf("AGENTS.md");
+          if (keptIdx !== -1) report.kept.splice(keptIdx, 1);
+          report.updated.push("AGENTS.md");
+        }
+      }
+    }
+    if (!handledByUpgrade && !hasAwpEntryHints(existingText)) {
       if (opts["merge-agents"]) {
         const trimmed = existingText.replace(/\s+$/, "");
         const merged = trimmed ? `${trimmed}\n\n${AGENTS_MERGE_SNIPPET}\n` : `${AGENTS_MERGE_SNIPPET}\n`;
@@ -287,16 +318,25 @@ function main() {
     }
   }
 
-  // 6. 可选随项目分发 Skill 包
-  if (opts["copy-skill"] && skillsDirReady) {
-    copySkillPackage(targetRoot, report);
+  // 6. 可选随项目分发 Skill 包（upgrade 模式下若已存在 .agents/skills/awp 或传了 --copy-skill，按 SHA-256 增量升级）
+  if (skillsDirReady && (opts["copy-skill"] || (report.mode === "upgrade" && hasExistingSkillDir))) {
+    copySkillPackage(targetRoot, report, { allowUpdate: report.mode === "upgrade" });
   }
 
   if (opts.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(`AWP 初始化完成: ${targetRoot} (projectId=${projectId}, autopilot=${report.autopilot ? "on" : "off"})`);
+    if (report.mode === "upgrade") {
+      console.log(
+        `AWP 检测到已有工作区记录，已完成版本升级（保留全部既有任务/交接/记忆/归档记录）: ${targetRoot} (projectId=${projectId}, autopilot=${report.autopilot ? "on" : "off"})`,
+      );
+    } else {
+      console.log(`AWP 初始化完成: ${targetRoot} (projectId=${projectId}, autopilot=${report.autopilot ? "on" : "off"})`);
+    }
     console.log(`- 新增 (${report.created.length}): ${report.created.join(", ") || "无"}`);
+    if (report.mode === "upgrade" || report.updated.length > 0) {
+      console.log(`- 升级 (${report.updated.length}): ${report.updated.join(", ") || "无"}`);
+    }
     console.log(`- 保留 (${report.kept.length}): ${report.kept.join(", ") || "无"}`);
     if (report.agentsMerged) {
       console.log("- AGENTS.md 入口合并: 已保留原内容并在末尾幂等追加 AWP 入口。");

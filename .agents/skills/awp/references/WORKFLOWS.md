@@ -4,7 +4,8 @@
 
 ## 1. 初始化项目 / 接入当前项目
 
-- 优先运行 `node ../scripts/init.mjs --target <目标根>`（如需把本 Skill 随项目分发，追加 `--copy-skill`；若暂不启用自动托管可加 `--no-autopilot`；若不生成 `CLAUDE.md` 薄指针可加 `--no-claude-md`）。无 Node.js 时按 [无损接入](INITIALIZE.md) 逐项排他创建。
+- 优先运行 `node ../scripts/init.mjs --target <目标根>`（如需把本 Skill 随项目分发，追加 `--copy-skill`；若暂不启用自动托管可加 `--no-autopilot`；若不生成 `CLAUDE.md` 薄指针可加 `--no-claude-md`）。无 Node.js 时可使用 [init.sh](../scripts/init.sh) / [init.ps1](../scripts/init.ps1) 或按 [无损接入](INITIALIZE.md) 逐项排他创建。
+- **已有记录自动升级（不清理历史）**：若目标目录已存在合法 `.awp/workspace.json`，再次运行初始化脚本（含远程一键初始化脚本）会自动识别为版本升级模式（`upgrade`），完整保留全部既有任务、交接、记忆与归档记录，仅原地升级 `AGENTS.md` 中的 `无感自动托管（Autopilot）` 区块并增量更新已存在的 `.agents/skills/awp/`（已是最新则零写入）。
 - 已有 `AGENTS.md` 或 `CLAUDE.md` 必须原字节保留。若检测到 `AGENTS.md` 缺少 `.awp/workspace.json`、`TASK.md`、`HANDOFF.md` 入口提示，可传 `--merge-agents` 幂等追加，或输出以下单独合并建议供用户确认（不静默改写原文件）：
 
 ```markdown

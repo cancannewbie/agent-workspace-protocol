@@ -58,6 +58,7 @@ if ($ProjectId -notmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$') {
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $script:createdCount = 0
+$script:updatedCount = 0
 $script:keptCount = 0
 
 function Ensure-DirSafe {
@@ -103,17 +104,109 @@ function Write-ExclusiveBytes {
 }
 
 function Copy-TreeExclusive {
-  param([string]$SrcDir, [string]$DestDir)
+  param([string]$SrcDir, [string]$DestDir, [bool]$AllowUpdate = $false)
   if (-not (Ensure-DirSafe $DestDir)) { return }
   foreach ($entry in (Get-ChildItem -LiteralPath $SrcDir -Force)) {
     if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
     $destPath = Join-Path $DestDir $entry.Name
     if ($entry.PSIsContainer) {
-      Copy-TreeExclusive -SrcDir $entry.FullName -DestDir $destPath
+      Copy-TreeExclusive -SrcDir $entry.FullName -DestDir $destPath -AllowUpdate $AllowUpdate
     } else {
       $bytes = [System.IO.File]::ReadAllBytes($entry.FullName)
-      $null = Write-ExclusiveBytes -FilePath $destPath -Bytes $bytes
+      $created = Write-ExclusiveBytes -FilePath $destPath -Bytes $bytes
+      if ((-not $created) -and $AllowUpdate) {
+        $destItem = Get-Item -LiteralPath $destPath -Force -ErrorAction SilentlyContinue
+        if ($destItem -and (-not ($destItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) -and (-not $destItem.PSIsContainer)) {
+          $existingBytes = [System.IO.File]::ReadAllBytes($destPath)
+          if ([System.BitConverter]::ToString($bytes) -ne [System.BitConverter]::ToString($existingBytes)) {
+            [System.IO.File]::WriteAllBytes($destPath, $bytes)
+            $script:keptCount--
+            $script:updatedCount++
+          }
+        }
+      }
     }
+  }
+}
+
+function Upgrade-AgentsAutopilot {
+  param([string]$AgentsPath, [string]$TemplateAgentsPath)
+  $templateText = [System.IO.File]::ReadAllText($TemplateAgentsPath, [System.Text.Encoding]::UTF8)
+  $templateLines = $templateText -replace "`r`n", "`n" -split "`n"
+  $tplStart = -1
+  for ($i = 0; $i -lt $templateLines.Length; $i++) {
+    if ($templateLines[$i] -match '^##\s+无感自动托管（Autopilot）\s*$') {
+      $tplStart = $i
+      break
+    }
+  }
+  if ($tplStart -lt 0) { return }
+  $ruleBody = @()
+  for ($i = $tplStart + 1; $i -lt $templateLines.Length; $i++) {
+    if ($templateLines[$i] -match '^#{1,6}\s+') { break }
+    $ruleBody += $templateLines[$i]
+  }
+  while ($ruleBody.Count -gt 0 -and $ruleBody[$ruleBody.Count - 1] -eq '') {
+    $ruleBody = $ruleBody[0..($ruleBody.Count - 2)]
+  }
+
+  $rawExisting = [System.IO.File]::ReadAllBytes($AgentsPath)
+  $offset = if ($rawExisting.Length -ge 3 -and $rawExisting[0] -eq 0xEF -and $rawExisting[1] -eq 0xBB -and $rawExisting[2] -eq 0xBF) { 3 } else { 0 }
+  $existingText = [System.Text.Encoding]::UTF8.GetString($rawExisting, $offset, $rawExisting.Length - $offset)
+  $eol = if ($existingText.Contains("`r`n")) { "`r`n" } else { "`n" }
+  $hadTrailingNewline = $existingText -match '(\r?\n)$'
+  $lines = [System.Collections.Generic.List[string]]::new()
+  foreach ($l in ($existingText -replace "`r`n", "`n" -split "`n")) { $lines.Add($l) }
+  if ($hadTrailingNewline -and $lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq '') {
+    $lines.RemoveAt($lines.Count - 1)
+  }
+
+  $headIdx = -1
+  $headPrefix = '##'
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match '^(#{2,3})\s+无感自动托管（Autopilot）\s*$') {
+      $headIdx = $i
+      $headPrefix = $Matches[1]
+      break
+    }
+  }
+
+  $nextText = $null
+  if ($headIdx -ge 0) {
+    $endIdx = $lines.Count
+    for ($j = $headIdx + 1; $j -lt $lines.Count; $j++) {
+      if ($lines[$j] -match '^#{1,6}\s+') {
+        $endIdx = $j
+        break
+      }
+    }
+    $trailingBlanks = [System.Collections.Generic.List[string]]::new()
+    if ($endIdx -lt $lines.Count) {
+      for ($k = $endIdx - 1; $k -gt $headIdx; $k--) {
+        if ($lines[$k].Trim() -eq '') { $trailingBlanks.Insert(0, $lines[$k]) } else { break }
+      }
+    }
+    $outLines = [System.Collections.Generic.List[string]]::new()
+    for ($i = 0; $i -lt $headIdx; $i++) { $outLines.Add($lines[$i]) }
+    $outLines.Add("$headPrefix 无感自动托管（Autopilot）")
+    foreach ($rb in $ruleBody) { $outLines.Add($rb) }
+    foreach ($tb in $trailingBlanks) { $outLines.Add($tb) }
+    for ($i = $endIdx; $i -lt $lines.Count; $i++) { $outLines.Add($lines[$i]) }
+    $nextText = ($outLines -join $eol) + $(if ($hadTrailingNewline) { $eol } else { '' })
+  } elseif ($existingText.Contains('.awp/workspace.json') -and $existingText.Contains('TASK.md') -and $existingText.Contains('HANDOFF.md')) {
+    $trimmed = $existingText.TrimEnd("`r", "`n")
+    $outLines = [System.Collections.Generic.List[string]]::new()
+    $outLines.Add($trimmed)
+    $outLines.Add('')
+    $outLines.Add('## 无感自动托管（Autopilot）')
+    foreach ($rb in $ruleBody) { $outLines.Add($rb) }
+    $nextText = ($outLines -join $eol) + $eol
+  }
+
+  if ($null -ne $nextText -and $nextText -ne $existingText) {
+    [System.IO.File]::WriteAllBytes($AgentsPath, $utf8NoBom.GetBytes($nextText))
+    $script:keptCount--
+    $script:updatedCount++
   }
 }
 
@@ -121,6 +214,7 @@ $awpDir = Join-Path $effectiveTarget '.awp'
 $memDir = Join-Path $awpDir 'memory'
 $agentsDir = Join-Path $effectiveTarget '.agents'
 $skillsDir = Join-Path $agentsDir 'skills'
+$isUpgrade = Test-Path -LiteralPath (Join-Path $awpDir 'workspace.json') -PathType Leaf
 
 if (Ensure-DirSafe $awpDir) {
   $autopilotBool = if ($NoAutopilot) { 'false' } else { 'true' }
@@ -139,9 +233,13 @@ if (Ensure-DirSafe $awpDir) {
 }
 
 $skillsReady = $false
+$hasExistingSkillDir = $false
 if (Ensure-DirSafe $agentsDir) {
   $skillsReady = Ensure-DirSafe $skillsDir
-  if ($skillsReady -and (-not $CopySkill)) {
+  $destSkillCheck = Join-Path $skillsDir 'awp'
+  $destSkillItem = Get-Item -LiteralPath $destSkillCheck -Force -ErrorAction SilentlyContinue
+  $hasExistingSkillDir = [bool]($destSkillItem -and $destSkillItem.PSIsContainer -and (-not ($destSkillItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)))
+  if ($skillsReady -and (-not $CopySkill) -and (-not $hasExistingSkillDir)) {
     $existingSkills = Get-ChildItem -LiteralPath $skillsDir -Force -ErrorAction SilentlyContinue
     if (-not $existingSkills -or $existingSkills.Count -eq 0) {
       $null = Write-ExclusiveBytes -FilePath (Join-Path $skillsDir '.gitkeep') -Bytes ([byte[]]@())
@@ -149,23 +247,41 @@ if (Ensure-DirSafe $agentsDir) {
   }
 }
 
-$null = Write-ExclusiveBytes -FilePath (Join-Path $effectiveTarget 'AGENTS.md') -Bytes ([System.IO.File]::ReadAllBytes((Join-Path $templateDir 'AGENTS.md')))
+$targetAgentsPath = Join-Path $effectiveTarget 'AGENTS.md'
+$tplAgentsPath = Join-Path $templateDir 'AGENTS.md'
+$agentsCreated = Write-ExclusiveBytes -FilePath $targetAgentsPath -Bytes ([System.IO.File]::ReadAllBytes($tplAgentsPath))
+if ((-not $agentsCreated) -and $isUpgrade) {
+  Upgrade-AgentsAutopilot -AgentsPath $targetAgentsPath -TemplateAgentsPath $tplAgentsPath
+}
 
 if (-not $NoClaudeMd) {
   $claudeText = "# Claude Code 入口`n`n请直接遵循 @AGENTS.md（[AGENTS.md](AGENTS.md)）中的 AWP 入口与无感自动托管规则。`n"
   $null = Write-ExclusiveBytes -FilePath (Join-Path $effectiveTarget 'CLAUDE.md') -Bytes ($utf8NoBom.GetBytes($claudeText))
 }
 
-if ($CopySkill -and $skillsReady) {
+if ($skillsReady -and ($CopySkill -or ($isUpgrade -and $hasExistingSkillDir))) {
   $destSkill = Join-Path $skillsDir 'awp'
   if ([System.IO.Path]::GetFullPath($destSkill) -ne [System.IO.Path]::GetFullPath($skillDir)) {
     if (Ensure-DirSafe $destSkill) {
       foreach ($item in @('SKILL.md', 'references', 'templates', 'scripts')) {
         $srcItem = Join-Path $skillDir $item
         if (Test-Path -LiteralPath $srcItem -PathType Container) {
-          Copy-TreeExclusive -SrcDir $srcItem -DestDir (Join-Path $destSkill $item)
+          Copy-TreeExclusive -SrcDir $srcItem -DestDir (Join-Path $destSkill $item) -AllowUpdate $isUpgrade
         } elseif (Test-Path -LiteralPath $srcItem -PathType Leaf) {
-          $null = Write-ExclusiveBytes -FilePath (Join-Path $destSkill $item) -Bytes ([System.IO.File]::ReadAllBytes($srcItem))
+          $srcBytes = [System.IO.File]::ReadAllBytes($srcItem)
+          $destFilePath = Join-Path $destSkill $item
+          $created = Write-ExclusiveBytes -FilePath $destFilePath -Bytes $srcBytes
+          if ((-not $created) -and $isUpgrade) {
+            $destFileItem = Get-Item -LiteralPath $destFilePath -Force -ErrorAction SilentlyContinue
+            if ($destFileItem -and (-not ($destFileItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) -and (-not $destFileItem.PSIsContainer)) {
+              $existingBytes = [System.IO.File]::ReadAllBytes($destFilePath)
+              if ([System.BitConverter]::ToString($srcBytes) -ne [System.BitConverter]::ToString($existingBytes)) {
+                [System.IO.File]::WriteAllBytes($destFilePath, $srcBytes)
+                $script:keptCount--
+                $script:updatedCount++
+              }
+            }
+          }
         }
       }
     }
@@ -173,4 +289,6 @@ if ($CopySkill -and $skillsReady) {
 }
 
 $modeLabel = if ($NoAutopilot) { 'off' } else { 'on' }
-Write-Host "AWP 初始化完成 (pure-pwsh): $effectiveTarget (projectId=$ProjectId, autopilot=$modeLabel, created=$script:createdCount, kept=$script:keptCount)"
+$opLabel = if ($isUpgrade) { 'upgrade' } else { 'init' }
+$summaryPrefix = if ($isUpgrade) { 'AWP 检测到已有工作区记录，已完成版本升级（保留历史记录）' } else { 'AWP 初始化完成' }
+Write-Host "$summaryPrefix (pure-pwsh): $effectiveTarget (mode=$opLabel, projectId=$ProjectId, autopilot=$modeLabel, created=$script:createdCount, updated=$script:updatedCount, kept=$script:keptCount)"

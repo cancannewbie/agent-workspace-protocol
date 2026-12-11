@@ -680,6 +680,141 @@ async function main() {
     }
   });
 
+  // T14 已有记录自动版本升级（不清理历史记录）
+  test("T14 已有记录自动版本升级（不清理历史记录）", async () => {
+    const dir = path.join(tmpRoot, "t14-upgrade");
+    assert.equal(runNode(INIT_JS, ["--target", dir, "--copy-skill", "--json"]).status, 0);
+
+    // 写入真实业务记录与归档，以及旧版 AGENTS.md / 旧版 Skill 文件
+    const projectPath = path.join(dir, ".awp", "PROJECT.md");
+    const taskPath = path.join(dir, ".awp", "TASK.md");
+    const handoffPath = path.join(dir, ".awp", "HANDOFF.md");
+    const customMemPath = path.join(dir, ".awp", "memory", "custom.md");
+    const memIndexPath = path.join(dir, ".awp", "memory", "INDEX.md");
+    const archiveTaskPath = path.join(dir, ".awp", "archive", "TASK-001", "TASK.md");
+    const wsPath = path.join(dir, ".awp", "workspace.json");
+    const agentsPath = path.join(dir, "AGENTS.md");
+    const skillMdPath = path.join(dir, ".agents", "skills", "awp", "SKILL.md");
+
+    fs.mkdirSync(path.dirname(archiveTaskPath), { recursive: true });
+    fs.writeFileSync(projectPath, "# 项目方向\n\n- 业务目标：保留现有业务方向。\n", "utf8");
+    fs.writeFileSync(taskPath, "# 当前任务\n\n- ID：BIZ-009\n- 状态：进行中\n- 目标与范围：保留进行中任务。\n", "utf8");
+    fs.writeFileSync(handoffPath, "# 任务交接\n\n- 任务 ID：BIZ-009\n- 下一步：继续开发。\n", "utf8");
+    fs.writeFileSync(customMemPath, "# 自定义记忆\n\nKEEP_CUSTOM_MEMORY_123\n", "utf8");
+    fs.writeFileSync(memIndexPath, "# 长期记忆索引\n\n- [自定义记忆](custom.md) · 需要查历史规范时读取。\n", "utf8");
+    fs.writeFileSync(archiveTaskPath, "# 已归档任务\n\n- ID：TASK-001\n- 状态：已完成\n", "utf8");
+    fs.writeFileSync(
+      agentsPath,
+      [
+        "# 项目入口",
+        "",
+        "保留用户的自定义头部说明。",
+        "",
+        "## 无感自动托管（Autopilot）",
+        "当 `.awp/workspace.json` 中 `autopilot` 不为 `false` 时自动执行：",
+        "1. **自动接力**：旧版本文案。",
+        "",
+        "## 项目本地约定",
+        "- 保留用户的自定义尾部章节。",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    fs.writeFileSync(skillMdPath, "# old skill version\n", "utf8");
+
+    const preservedHashes = {
+      ws: sha256File(wsPath),
+      project: sha256File(projectPath),
+      task: sha256File(taskPath),
+      handoff: sha256File(handoffPath),
+      customMem: sha256File(customMemPath),
+      memIndex: sha256File(memIndexPath),
+      archiveTask: sha256File(archiveTaskPath),
+    };
+
+    // 重跑初始化（不传 --copy-skill，也应自动识别已有记录并升级 AGENTS.md 与已存在的 .agents/skills/awp/）
+    const upgRes = runNode(INIT_JS, ["--target", dir, "--json"]);
+    assert.equal(upgRes.status, 0, upgRes.stderr);
+    const upgJson = JSON.parse(upgRes.stdout);
+    assert.equal(upgJson.mode, "upgrade");
+    assert.ok(upgJson.updated.includes("AGENTS.md"));
+    assert.ok(upgJson.updated.includes(".agents/skills/awp/SKILL.md"));
+
+    // 验证业务记录 100% 保留未改
+    assert.equal(sha256File(wsPath), preservedHashes.ws);
+    assert.equal(sha256File(projectPath), preservedHashes.project);
+    assert.equal(sha256File(taskPath), preservedHashes.task);
+    assert.equal(sha256File(handoffPath), preservedHashes.handoff);
+    assert.equal(sha256File(customMemPath), preservedHashes.customMem);
+    assert.equal(sha256File(memIndexPath), preservedHashes.memIndex);
+    assert.equal(sha256File(archiveTaskPath), preservedHashes.archiveTask);
+
+    // 验证 AGENTS.md 已原地升级且前后自定义章节保留
+    const upgradedAgents = fs.readFileSync(agentsPath, "utf8");
+    assert.ok(upgradedAgents.includes("保留用户的自定义头部说明。"));
+    assert.ok(upgradedAgents.includes("保留用户的自定义尾部章节。"));
+    assert.ok(upgradedAgents.includes("主动询问"));
+    assert.ok(upgradedAgents.includes("技能自动路由"));
+    assert.equal(upgradedAgents.includes("旧版本文案。"), false);
+    assert.equal(sha256File(skillMdPath), sha256File(path.join(REPO_ROOT, ".agents", "skills", "awp", "SKILL.md")));
+
+    // 再次重跑应严格零写入
+    const snap = snapshotFiles(dir);
+    await sleep(1100);
+    const upgAgain = JSON.parse(runNode(INIT_JS, ["--target", dir, "--json"]).stdout);
+    assert.equal(upgAgain.mode, "upgrade");
+    assert.equal(upgAgain.created.length, 0);
+    assert.equal(upgAgain.updated.length, 0);
+    assert.deepEqual(snapshotFiles(dir), snap);
+
+    // Windows 下同步实测纯 PowerShell 降级升级分支（-NoNode）
+    if (process.platform === "win32") {
+      const psDir = path.join(tmpRoot, "t14-ps-upgrade");
+      const initPs1 = path.join(SCRIPTS_DIR, "init.ps1");
+      const rInit = spawnSync("powershell", ["-ExecutionPolicy", "Bypass", "-File", initPs1, "-Target", psDir, "-CopySkill", "-NoNode"], {
+        encoding: "utf8",
+      });
+      assert.equal(rInit.status, 0, rInit.stderr || rInit.stdout);
+
+      const psTask = path.join(psDir, ".awp", "TASK.md");
+      const psMem = path.join(psDir, ".awp", "memory", "keep.md");
+      const psAgents = path.join(psDir, "AGENTS.md");
+      const psSkill = path.join(psDir, ".agents", "skills", "awp", "SKILL.md");
+      fs.writeFileSync(psTask, "# 当前任务\n\n- ID：PS-001\n- 状态：进行中\n", "utf8");
+      fs.writeFileSync(psMem, "PS_MEMORY_KEEP\n", "utf8");
+      fs.writeFileSync(
+        psAgents,
+        "# 入口\n\n用户保留前置。\n\n## 无感自动托管（Autopilot）\n旧版规则。\n\n## 自定义尾部\n保留尾部。\n",
+        "utf8",
+      );
+      fs.writeFileSync(psSkill, "old-ps-skill\n", "utf8");
+
+      const taskHash = sha256File(psTask);
+      const memHash = sha256File(psMem);
+
+      const rUpg = spawnSync("powershell", ["-ExecutionPolicy", "Bypass", "-File", initPs1, "-Target", psDir, "-NoNode"], {
+        encoding: "utf8",
+      });
+      assert.equal(rUpg.status, 0, rUpg.stderr || rUpg.stdout);
+      assert.ok(rUpg.stdout.includes("mode=upgrade"));
+      assert.equal(sha256File(psTask), taskHash);
+      assert.equal(sha256File(psMem), memHash);
+
+      const psAgentsAfter = fs.readFileSync(psAgents, "utf8");
+      assert.ok(psAgentsAfter.includes("用户保留前置。"));
+      assert.ok(psAgentsAfter.includes("保留尾部。"));
+      assert.ok(psAgentsAfter.includes("主动询问"));
+      assert.ok(psAgentsAfter.includes("技能自动路由"));
+      assert.equal(sha256File(psSkill), sha256File(path.join(REPO_ROOT, ".agents", "skills", "awp", "SKILL.md")));
+
+      const rUpg2 = spawnSync("powershell", ["-ExecutionPolicy", "Bypass", "-File", initPs1, "-Target", psDir, "-NoNode"], {
+        encoding: "utf8",
+      });
+      assert.equal(rUpg2.status, 0, rUpg2.stderr || rUpg2.stdout);
+      assert.ok(rUpg2.stdout.includes("updated=0"));
+    }
+  });
+
   let passed = 0;
   try {
     for (const t of tests) {

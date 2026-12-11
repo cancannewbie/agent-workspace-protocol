@@ -97,7 +97,10 @@ case "$PROJECT_ID" in
 esac
 
 CREATED=0
+UPDATED=0
 KEPT=0
+IS_UPGRADE=0
+[ -f "$TARGET_DIR/.awp/workspace.json" ] && IS_UPGRADE=1
 
 write_exclusive_text() {
   dest="$1"
@@ -116,7 +119,15 @@ write_exclusive_text() {
 copy_exclusive_file() {
   src="$1"
   dest="$2"
+  allow_update="${3:-0}"
   if [ -e "$dest" ] || [ -L "$dest" ]; then
+    if [ "$allow_update" -eq 1 ] && [ -f "$dest" ] && [ ! -L "$dest" ]; then
+      if ! cmp -s "$src" "$dest"; then
+        cat < "$src" > "$dest"
+        UPDATED=$((UPDATED + 1))
+        return 0
+      fi
+    fi
     KEPT=$((KEPT + 1))
     return 0
   fi
@@ -131,16 +142,71 @@ copy_exclusive_file() {
 copy_tree_exclusive() {
   src_dir="$1"
   dest_dir="$2"
+  allow_update="${3:-0}"
   mkdir -p "$dest_dir"
   for item in "$src_dir"/* "$src_dir"/.[!.]* "$src_dir"/..?*; do
     [ -e "$item" ] || continue
     name=$(basename -- "$item")
     if [ -d "$item" ] && [ ! -L "$item" ]; then
-      copy_tree_exclusive "$item" "$dest_dir/$name"
+      copy_tree_exclusive "$item" "$dest_dir/$name" "$allow_update"
     elif [ -f "$item" ] && [ ! -L "$item" ]; then
-      copy_exclusive_file "$item" "$dest_dir/$name"
+      copy_exclusive_file "$item" "$dest_dir/$name" "$allow_update"
     fi
   done
+}
+
+upgrade_agents_autopilot() {
+  target_agents="$1"
+  tpl_agents="$2"
+  [ -f "$target_agents" ] && [ ! -L "$target_agents" ] || return 0
+  tmp_body=$(mktemp 2>/dev/null || mktemp -t awp-rule-body)
+  tmp_out=$(mktemp 2>/dev/null || mktemp -t awp-agents-out)
+  awk '
+    /^##[[:space:]]+无感自动托管（Autopilot）[[:space:]]*$/ { in_sec=1; next }
+    in_sec && /^#{1,6}[[:space:]]+/ { exit }
+    in_sec { print }
+  ' "$tpl_agents" > "$tmp_body"
+
+  if [ -s "$tmp_body" ]; then
+    if grep -Eq '^#{2,3}[[:space:]]+无感自动托管（Autopilot）[[:space:]]*$' "$target_agents"; then
+      awk -v body_file="$tmp_body" '
+        function print_body(   line) {
+          while ((getline line < body_file) > 0) print line
+          close(body_file)
+        }
+        BEGIN { state=0 }
+        state == 0 && /^#{2,3}[[:space:]]+无感自动托管（Autopilot）[[:space:]]*$/ {
+          match($0, /^#{2,3}/)
+          prefix = substr($0, 1, RLENGTH)
+          print prefix " 无感自动托管（Autopilot）"
+          print_body()
+          state = 1
+          next
+        }
+        state == 1 {
+          if ($0 ~ /^#{1,6}[[:space:]]+/) {
+            print ""
+            print $0
+            state = 2
+          }
+          next
+        }
+        { print }
+      ' "$target_agents" > "$tmp_out"
+    elif grep -qF '.awp/workspace.json' "$target_agents" && grep -qF 'TASK.md' "$target_agents" && grep -qF 'HANDOFF.md' "$target_agents"; then
+      cp "$target_agents" "$tmp_out"
+      printf '\n## 无感自动托管（Autopilot）\n' >> "$tmp_out"
+      cat "$tmp_body" >> "$tmp_out"
+    else
+      cp "$target_agents" "$tmp_out"
+    fi
+    if [ -s "$tmp_out" ] && ! cmp -s "$target_agents" "$tmp_out"; then
+      cat < "$tmp_out" > "$target_agents"
+      KEPT=$((KEPT - 1))
+      UPDATED=$((UPDATED + 1))
+    fi
+  fi
+  rm -f "$tmp_body" "$tmp_out"
 }
 
 mkdir -p "$TARGET_DIR/.awp/memory" "$TARGET_DIR/.agents/skills"
@@ -162,9 +228,15 @@ else
   KEPT=$((KEPT + 1))
 fi
 
-for f in .awp/PROJECT.md .awp/PLAN.md .awp/TASK.md .awp/HANDOFF.md .awp/memory/INDEX.md AGENTS.md; do
+for f in .awp/PROJECT.md .awp/PLAN.md .awp/TASK.md .awp/HANDOFF.md .awp/memory/INDEX.md; do
   copy_exclusive_file "$TEMPLATE_DIR/$f" "$TARGET_DIR/$f"
 done
+
+PREV_CREATED=$CREATED
+copy_exclusive_file "$TEMPLATE_DIR/AGENTS.md" "$TARGET_DIR/AGENTS.md"
+if [ "$CREATED" -eq "$PREV_CREATED" ] && [ "$IS_UPGRADE" -eq 1 ]; then
+  upgrade_agents_autopilot "$TARGET_DIR/AGENTS.md" "$TEMPLATE_DIR/AGENTS.md"
+fi
 
 if [ "$NO_CLAUDE_MD" -eq 0 ]; then
   CLAUDE_PATH="$TARGET_DIR/CLAUDE.md"
@@ -179,14 +251,17 @@ EOF
   fi
 fi
 
-if [ "$COPY_SKILL" -eq 1 ]; then
+HAS_EXISTING_SKILL=0
+[ -d "$TARGET_DIR/.agents/skills/awp" ] && [ ! -L "$TARGET_DIR/.agents/skills/awp" ] && HAS_EXISTING_SKILL=1
+
+if [ "$COPY_SKILL" -eq 1 ] || { [ "$IS_UPGRADE" -eq 1 ] && [ "$HAS_EXISTING_SKILL" -eq 1 ]; }; then
   DEST_SKILL="$TARGET_DIR/.agents/skills/awp"
   if [ "$DEST_SKILL" != "$SKILL_DIR" ]; then
     for item in SKILL.md references templates scripts; do
       if [ -d "$SKILL_DIR/$item" ]; then
-        copy_tree_exclusive "$SKILL_DIR/$item" "$DEST_SKILL/$item"
+        copy_tree_exclusive "$SKILL_DIR/$item" "$DEST_SKILL/$item" "$IS_UPGRADE"
       elif [ -f "$SKILL_DIR/$item" ]; then
-        copy_exclusive_file "$SKILL_DIR/$item" "$DEST_SKILL/$item"
+        copy_exclusive_file "$SKILL_DIR/$item" "$DEST_SKILL/$item" "$IS_UPGRADE"
       fi
     done
   fi
@@ -203,4 +278,8 @@ else
   fi
 fi
 
-echo "AWP 初始化完成 (pure-sh): $TARGET_DIR (projectId=$PROJECT_ID, autopilot=$AUTOPILOT_VAL, created=$CREATED, kept=$KEPT)"
+if [ "$IS_UPGRADE" -eq 1 ]; then
+  echo "AWP 检测到已有工作区记录，已完成版本升级（保留历史记录） (pure-sh): $TARGET_DIR (mode=upgrade, projectId=$PROJECT_ID, autopilot=$AUTOPILOT_VAL, created=$CREATED, updated=$UPDATED, kept=$KEPT)"
+else
+  echo "AWP 初始化完成 (pure-sh): $TARGET_DIR (mode=init, projectId=$PROJECT_ID, autopilot=$AUTOPILOT_VAL, created=$CREATED, updated=$UPDATED, kept=$KEPT)"
+fi
