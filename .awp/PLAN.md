@@ -11,3 +11,4 @@
 9. 新增 GitHub 远程一键直装脚本（`remote-install.sh`、`remote-install.ps1`），重构 `README.md` 与 `docs/QUICK_START.md` 为 GitHub 直接安装优先并发布 `v0.2.0`。
 10. 支持用户级本地技能源注册（`~/.awp/config.json`）、多形态目录发现、`awp skill load / search / wrap / sync` 与全边界验证（发布 `v0.3.0`）。
 11. 补齐小收口（`--merge-agents`、`--with-claude-md`、CI 升级到 `checkout@v7`/`setup-node@v7` 消除弃用告警），重构 `README.md` 突出三大关键能力与应用场景，并发布 `v0.3.1`。
+12. 实现无感自动托管模式（`autopilot` 默认开启与开关控制、三档克制落盘规则、`CLAUDE.md` 薄指针自适应、`awp context` 最小冷启动上下文命令与 `T13` 验证），发布 `v0.4.0`。

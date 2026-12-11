@@ -110,15 +110,22 @@ async function main() {
     const dir = path.join(tmpRoot, "t02");
     fs.mkdirSync(dir);
     const agentsPath = path.join(dir, "AGENTS.md");
+    const claudePath = path.join(dir, "CLAUDE.md");
     fs.writeFileSync(agentsPath, "# Existing Guide\n- keep intact\n", "utf8");
+    fs.writeFileSync(claudePath, "# Existing Claude\n- keep intact\n", "utf8");
     fs.writeFileSync(path.join(dir, "app.js"), "console.log(1);\n", "utf8");
     const origHash = sha256File(agentsPath);
     const origMtime = fs.statSync(agentsPath).mtimeMs;
+    const origClaudeHash = sha256File(claudePath);
+    const origClaudeMtime = fs.statSync(claudePath).mtimeMs;
 
     const r1 = JSON.parse(runNode(INIT_JS, ["--target", dir, "--copy-skill", "--json"]).stdout);
     assert.equal(r1.agentsEntryGap, true);
+    assert.equal(r1.claudeEntryGap, true);
     assert.equal(sha256File(agentsPath), origHash);
     assert.equal(fs.statSync(agentsPath).mtimeMs, origMtime);
+    assert.equal(sha256File(claudePath), origClaudeHash);
+    assert.equal(fs.statSync(claudePath).mtimeMs, origClaudeMtime);
 
     const snap1 = snapshotFiles(dir);
     await sleep(1100);
@@ -127,20 +134,23 @@ async function main() {
     const snap2 = snapshotFiles(dir);
     assert.deepEqual(snap2, snap1);
 
-    // 显式 --merge-agents 与 --with-claude-md：幂等追加入口并生成极简 CLAUDE.md
-    const r3 = JSON.parse(runNode(INIT_JS, ["--target", dir, "--merge-agents", "--with-claude-md", "--json"]).stdout);
+    // 显式 --merge-agents：幂等追加入口到 AGENTS.md 与 CLAUDE.md
+    const r3 = JSON.parse(runNode(INIT_JS, ["--target", dir, "--merge-agents", "--json"]).stdout);
     assert.equal(r3.agentsMerged, true);
     assert.equal(r3.agentsEntryGap, false);
-    assert.ok(r3.created.includes("CLAUDE.md"));
+    assert.equal(r3.claudeMerged, true);
+    assert.equal(r3.claudeEntryGap, false);
     const mergedAgents = fs.readFileSync(agentsPath, "utf8");
+    const mergedClaude = fs.readFileSync(claudePath, "utf8");
     assert.ok(mergedAgents.includes("# Existing Guide") && mergedAgents.includes(".awp/workspace.json"));
-    assert.ok(fs.existsSync(path.join(dir, "CLAUDE.md")));
+    assert.ok(mergedClaude.includes("# Existing Claude") && mergedClaude.includes("AGENTS.md"));
 
     const snap3 = snapshotFiles(dir);
     await sleep(1100);
-    const r4 = JSON.parse(runNode(INIT_JS, ["--target", dir, "--merge-agents", "--with-claude-md", "--json"]).stdout);
+    const r4 = JSON.parse(runNode(INIT_JS, ["--target", dir, "--merge-agents", "--json"]).stdout);
     assert.equal(r4.created.length, 0);
     assert.equal(r4.agentsMerged, false);
+    assert.equal(r4.claudeMerged, false);
     assert.deepEqual(snapshotFiles(dir), snap3);
 
     const chkMerged = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
@@ -556,6 +566,102 @@ async function main() {
     assert.equal(bizChk.ok, true);
     assert.equal(bizChk.errors.length, 0);
     assert.equal(fs.existsSync(path.join(bizProj, ".awp", "config.json")), false);
+  });
+
+  // T13 无感自动托管（Autopilot）与最小上下文恢复
+  test("T13 无感自动托管与最小上下文恢复", () => {
+    const dir = path.join(tmpRoot, "t13-autopilot");
+    const initRes = runNode(INIT_JS, ["--target", dir, "--json"]);
+    assert.equal(initRes.status, 0, initRes.stderr);
+    const initJson = JSON.parse(initRes.stdout);
+    assert.equal(initJson.autopilot, true);
+    assert.ok(initJson.created.includes("CLAUDE.md"));
+
+    // 1. 默认 workspace.json 含 autopilot: true，CLAUDE.md 为薄指针不重复规则正文
+    const ws = JSON.parse(fs.readFileSync(path.join(dir, ".awp", "workspace.json"), "utf8"));
+    assert.equal(ws.autopilot, true);
+    const claudeTxt = fs.readFileSync(path.join(dir, "CLAUDE.md"), "utf8");
+    assert.ok(claudeTxt.includes("@AGENTS.md"));
+    assert.equal(claudeTxt.includes("L0"), false);
+    assert.equal(claudeTxt.split(/\r?\n/).filter(Boolean).length <= 3, true);
+
+    const chkDefault = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
+    assert.equal(chkDefault.ok, true, JSON.stringify(chkDefault.errors));
+    assert.equal(chkDefault.info.autopilot, true);
+
+    // 2. --no-autopilot 与 --no-claude-md
+    const dirNoAuto = path.join(tmpRoot, "t13-no-auto");
+    assert.equal(runNode(INIT_JS, ["--target", dirNoAuto, "--no-autopilot", "--no-claude-md"]).status, 0);
+    const wsNoAuto = JSON.parse(fs.readFileSync(path.join(dirNoAuto, ".awp", "workspace.json"), "utf8"));
+    assert.equal(wsNoAuto.autopilot, false);
+    assert.equal(fs.existsSync(path.join(dirNoAuto, "CLAUDE.md")), false);
+
+    // 3. cli.mjs autopilot status / off / on
+    const st1 = JSON.parse(runNode(CLI_JS, ["autopilot", "status", "--target", dir, "--json"]).stdout);
+    assert.equal(st1.autopilot, true);
+    assert.equal(st1.explicit, true);
+    const offRes = JSON.parse(runNode(CLI_JS, ["autopilot", "off", "--target", dir, "--json"]).stdout);
+    assert.equal(offRes.autopilot, false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, ".awp", "workspace.json"), "utf8")).autopilot, false);
+    const onRes = JSON.parse(runNode(CLI_JS, ["autopilot", "on", "--target", dir, "--json"]).stdout);
+    assert.equal(onRes.autopilot, true);
+
+    // 非法非布尔 autopilot 拦截
+    const wsPath = path.join(dirNoAuto, ".awp", "workspace.json");
+    fs.writeFileSync(wsPath, JSON.stringify({ protocol: "awp", protocolVersion: "0.1.0", projectId: "t13-bad", autopilot: "yes" }), "utf8");
+    assert.equal(runNode(CHECK_JS, ["--target", dirNoAuto]).status, 1);
+    assert.equal(runNode(INIT_JS, ["--target", dirNoAuto]).status, 2);
+
+    // 4. 老项目缺少 autopilot 字段向后兼容（默认为开启）
+    const legacyDir = path.join(tmpRoot, "t13-legacy");
+    fs.cpSync(dir, legacyDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(legacyDir, ".awp", "workspace.json"),
+      JSON.stringify({ protocol: "awp", protocolVersion: "0.1.0", projectId: "t13-legacy" }, null, 2) + "\n",
+      "utf8",
+    );
+    const legacyChk = JSON.parse(runNode(CHECK_JS, ["--target", legacyDir, "--json"]).stdout);
+    assert.equal(legacyChk.ok, true);
+    assert.equal(legacyChk.info.autopilot, true);
+    const legacySt = JSON.parse(runNode(CLI_JS, ["autopilot", "status", "--target", legacyDir, "--json"]).stdout);
+    assert.equal(legacySt.autopilot, true);
+    assert.equal(legacySt.explicit, false);
+
+    // 5. context 命令仅读 INDEX.md 索引，严禁展开 .awp/memory/*.md 正文
+    fs.writeFileSync(
+      path.join(dir, ".awp", "memory", "secret-note.md"),
+      "# Secret Note\n\nMEMORY_BODY_SHOULD_NOT_EXPAND_999\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(dir, ".awp", "memory", "INDEX.md"),
+      "# 记忆索引\n\n- [Secret Note](secret-note.md) · 仅排查特殊标记时读取\n",
+      "utf8",
+    );
+
+    const ctxJsonRes = runNode(CLI_JS, ["context", "--target", dir, "--json"]);
+    assert.equal(ctxJsonRes.status, 0, ctxJsonRes.stderr);
+    assert.equal(ctxJsonRes.stdout.includes("MEMORY_BODY_SHOULD_NOT_EXPAND_999"), false);
+    const ctxJson = JSON.parse(ctxJsonRes.stdout);
+    assert.equal(ctxJson.memoryBodyFilesCount, 1);
+    assert.equal(ctxJson.memoryBodiesLoaded, false);
+    assert.ok(ctxJson.memoryIndex.includes("Secret Note"));
+
+    const ctxTextRes = runNode(CLI_JS, ["context", "--target", dir]);
+    assert.equal(ctxTextRes.status, 0, ctxTextRes.stderr);
+    assert.equal(ctxTextRes.stdout.includes("MEMORY_BODY_SHOULD_NOT_EXPAND_999"), false);
+    assert.ok(ctxTextRes.stdout.includes("Secret Note"));
+
+    // 6. Git 工作树脏状态检测
+    const gitCheck = spawnSync("git", ["--version"], { encoding: "utf8" });
+    if (!gitCheck.error && gitCheck.status === 0) {
+      assert.equal(spawnSync("git", ["init"], { cwd: dir, encoding: "utf8" }).status, 0);
+      fs.writeFileSync(path.join(dir, "untracked-work.txt"), "wip\n", "utf8");
+      const gitCtx = JSON.parse(runNode(CLI_JS, ["context", "--target", dir, "--json"]).stdout);
+      assert.equal(gitCtx.git.available, true);
+      assert.equal(gitCtx.git.dirty, true);
+      assert.ok(gitCtx.git.changedFiles.some((line) => line.includes("untracked-work.txt")));
+    }
   });
 
   let passed = 0;

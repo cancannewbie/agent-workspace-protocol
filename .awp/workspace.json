@@ -1,5 +1,6 @@
 {
   "protocol": "awp",
   "protocolVersion": "0.1.0",
-  "projectId": "agent-workspace-protocol"
+  "projectId": "agent-workspace-protocol",
+  "autopilot": true
 }

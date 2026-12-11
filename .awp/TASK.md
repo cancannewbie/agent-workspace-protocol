@@ -1,9 +1,9 @@
 # 当前任务
 
-- ID：TASK-011
+- ID：TASK-012
 - 状态：已完成
-- 目标与范围：补齐 `awp init --merge-agents`、`--with-claude-md`、CI Action 升级消除 Node 20 弃用提示，并深度重构 `README.md` 突出三大关键能力与真实应用场景、补充主流客户端兼容矩阵，最后发布 `v0.3.1` 至 GitHub。
+- 目标与范围：实现 AWP 无感自动托管模式（Autopilot）：保持 `protocolVersion: "0.1.0"` 向后兼容，新增 `autopilot` 默认开启开关与 `awp autopilot` 控制、三档克制落盘规则、SSOT `AGENTS.md` + `CLAUDE.md` 薄指针自适应多客户端、`awp context` 最小冷启动上下文恢复（禁止展开全量记忆正文），同步升级文档至 `v0.4.0`、补充 `T13` 自动化验收测试并发布至 GitHub。
 - 验收条件及验证方式：
-  1. `init.mjs` 扩展：`--merge-agents` 对缺失入口的存量 `AGENTS.md` 幂等追加提示并保留原内容，二次运行零写入；`--with-claude-md` 排他生成极简 `CLAUDE.md`。
-  2. 文档与 CI 升级：`README.md` 突出三大关键能力与应用场景并附客户端兼容矩阵；`docs/QUICK_START.md`、`SKILL.md` 与 `CHANGELOG.md` 同步更新；`.github/workflows/ci.yml` 升级 `actions/checkout@v7` 与 `actions/setup-node@v7`（Node 22/24）。
-  3. 测试与发布：`npm test`（含 `T02` 新增断言）全绿、`cli.mjs doctor`（`v0.3.1`）全 `in-sync`、全仓脱敏 0 泄漏、`v0.3.1` 成功发布且 GitHub Actions CI 全绿零弃用警告。
+  1. Schema 与脚本能力：`schemas/workspace.schema.json`、`init.mjs`、`check.mjs`、`cli.mjs` 与新增 `context.mjs` 完整支持 `autopilot` 开关、薄指针自适应及最小冷启动上下文（不展开 `.awp/memory/*.md` 正文）。
+  2. 文档与模板一致性：根目录 `AGENTS.md` / `CLAUDE.md`、模板、协议规范（`PROTOCOL.md` / `specification/`）、`SKILL.md`、`README.md`、`docs/QUICK_START.md` 与 `CHANGELOG.md` 同步升级至 `0.4.0`。
+  3. 自动化与发布验证：`npm test`（`T01`~`T13`）全绿、`check.mjs --target .` 0 错误 0 警告、`cli.mjs doctor`（`v0.4.0`）全 `in-sync`、全仓脱敏 0 泄漏、`v0.4.0` 发布至 GitHub 且 CI 全绿。

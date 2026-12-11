@@ -23,7 +23,15 @@ function main() {
 
   const errors = [];
   const warnings = [];
-  const info = { target: targetRoot, projectId: null, taskId: null, taskState: null, handoffId: null, checkedLinks: 0 };
+  const info = {
+    target: targetRoot,
+    projectId: null,
+    autopilot: null,
+    taskId: null,
+    taskState: null,
+    handoffId: null,
+    checkedLinks: 0,
+  };
   const dirCache = new Map();
 
   if (!fs.existsSync(targetRoot)) {
@@ -102,6 +110,11 @@ function main() {
       } else {
         info.projectId = ws.projectId;
       }
+      if (ws.autopilot !== undefined && typeof ws.autopilot !== "boolean") {
+        errors.push(`workspace.json autopilot 必须为布尔值，实际为 ${typeof ws.autopilot}`);
+      } else {
+        info.autopilot = ws.autopilot !== false;
+      }
     } catch (err) {
       errors.push(`workspace.json 不是合法 JSON: ${err.message}`);
     }
@@ -171,7 +184,7 @@ function main() {
     console.log(JSON.stringify({ ok, info, errors, warnings }, null, 2));
   } else {
     console.log(`AWP 体检: ${targetRoot}`);
-    console.log(`- projectId=${info.projectId || "未知"}, taskId=${info.taskId || "未知"} (${info.taskState || "未知"}), handoffId=${info.handoffId || "未知"}, links=${info.checkedLinks}`);
+    console.log(`- projectId=${info.projectId || "未知"}, autopilot=${info.autopilot === null ? "未知" : info.autopilot ? "on" : "off"}, taskId=${info.taskId || "未知"} (${info.taskState || "未知"}), handoffId=${info.handoffId || "未知"}, links=${info.checkedLinks}`);
     console.log(`- 错误 (${errors.length}), 警告 (${warnings.length})`);
     for (const e of errors) console.log(`  [ERROR] ${e}`);
     for (const w of warnings) console.log(`  [WARN]  ${w}`);

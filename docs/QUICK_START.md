@@ -50,11 +50,17 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
   ```sh
   awp init --target <项目目录> --copy-skill
   ```
-  如接入**存量项目**且希望一键把 AWP 入口追加到已有 `AGENTS.md`（或同时为 Claude Code 生成极简 `CLAUDE.md`），可显式追加参数：
+  `awp init` 默认开启无感自动托管（`autopilot: true`）并自动排他生成 `CLAUDE.md` 薄指针（仅引用 `@AGENTS.md`）；如接入**存量项目**且希望将入口合并到已有 `AGENTS.md` / `CLAUDE.md`，可传 `--merge-agents`（如需暂不启用可传 `--no-autopilot` / `--no-claude-md`）：
   ```sh
-  awp init --target <项目目录> --copy-skill --merge-agents --with-claude-md
+  awp init --target <项目目录> --copy-skill --merge-agents
   ```
   把 `.agents/skills/awp/` 随业务代码提交进 Git，任意新机器克隆项目即可直接生效。
+
+### 无感自动托管与冷启动上下文
+
+- **开箱即用**：初始化一次后，日常对话中智能体会按三档价值闸门自动维护 `TASK.md`、`HANDOFF.md` 与 `memory/INDEX.md`（纯问答零写入、实质推进精简落盘、跨任务硬知识才入记忆）。
+- **随时开关**：运行 `awp autopilot status | on | off`（或对话直接说“暂停/开启 AWP 自动托管”）。
+- **最小上下文恢复（不重读完整记忆）**：运行 `awp context --target <项目目录>` 一次查看 `TASK`、`HANDOFF`、`memory/INDEX.md` 索引与 Git 工作树变更摘要（绝不批量展开 `.awp/memory/*.md` 正文）。
 
 ### 常用维护、环境变量与自定义技能管理
 

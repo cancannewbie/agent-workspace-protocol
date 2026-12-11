@@ -10,11 +10,13 @@ import {
   copySkillPackageItems,
   lstatSafe,
   parseArgs,
+  readFileBufferChecked,
+  writeUtf8NoBom,
 } from "./_shared.mjs";
 import { SKILL_ROOT, detectClientTargets } from "./install.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_VERSION = "0.3.1";
+const CLI_VERSION = "0.4.0";
 
 function printHelp() {
   console.log(`AWP CLI v${CLI_VERSION} (零依赖跨平台入口)
@@ -24,6 +26,8 @@ function printHelp() {
 
 命令:
   init       无损初始化或接入工作区 (转发 init.mjs)
+  context    输出最小冷启动上下文（含 INDEX.md 与工作树状态，绝不展开记忆正文）
+  autopilot  查看或切换无感自动托管开关 (status | on | off)
   check      校验工作区结构、Schema、ID 一致性、大小写与相对链接 (转发 check.mjs)
   archive    归档当前已完成任务并重算相对链接 (转发 archive.mjs)
   install    同步全局 AWP Skill 到各客户端目录 (转发 install.mjs)
@@ -162,6 +166,8 @@ function runBundle(args) {
     "## 直接接入或检查项目（需 Node.js >= 18）",
     "",
     "- 初始化/接入：`node awp/scripts/cli.mjs init --target <项目路径> [--copy-skill]`",
+    "- 最小冷启动上下文：`node awp/scripts/cli.mjs context --target <项目路径>`",
+    "- 自动托管开关：`node awp/scripts/cli.mjs autopilot <status|on|off> --target <项目路径>`",
     "- 项目体检：`node awp/scripts/cli.mjs check --target <项目路径>`",
     "- 验收归档：`node awp/scripts/cli.mjs archive --target <项目路径> [--reset]`",
     "- 环境诊断：`node awp/scripts/cli.mjs doctor`",
@@ -174,6 +180,64 @@ function runBundle(args) {
   } else {
     console.log(`已生成 AWP 离线便携包: ${outDir}`);
     console.log("- 包含: awp/、install.sh、install.ps1、README.md");
+  }
+}
+
+function runAutopilot(args) {
+  const { opts, positional } = parseArgs(args, new Set(["target"]));
+  const action = (positional[0] || "status").toLowerCase();
+  if (!["status", "on", "off"].includes(action)) {
+    console.error(`ERROR: 未知 autopilot 操作 "${action}"，可用值: status | on | off`);
+    process.exit(1);
+  }
+
+  const targetRoot = path.resolve(opts.target || process.cwd());
+  const wsPath = path.join(targetRoot, ".awp", "workspace.json");
+  const wsStat = lstatSafe(wsPath);
+  if (!wsStat || wsStat.isSymbolicLink() || !wsStat.isFile()) {
+    console.error(`ERROR: 未找到合法的 .awp/workspace.json: ${wsPath}`);
+    process.exit(1);
+  }
+
+  let ws;
+  try {
+    ws = JSON.parse(readFileBufferChecked(wsPath).text);
+  } catch (err) {
+    console.error(`ERROR: .awp/workspace.json 解析失败: ${err.message}`);
+    process.exit(1);
+  }
+
+  if (ws.autopilot !== undefined && typeof ws.autopilot !== "boolean") {
+    console.error(`ERROR: workspace.json autopilot 必须为布尔值，当前为 ${typeof ws.autopilot}`);
+    process.exit(1);
+  }
+
+  if (action === "on" || action === "off") {
+    ws.autopilot = action === "on";
+    writeUtf8NoBom(wsPath, `${JSON.stringify(ws, null, 2)}\n`);
+  }
+
+  const explicit = typeof ws.autopilot === "boolean";
+  const enabled = ws.autopilot !== false;
+  const payload = {
+    ok: true,
+    target: targetRoot,
+    action,
+    autopilot: enabled,
+    explicit,
+  };
+
+  if (opts.json) {
+    console.log(JSON.stringify(payload, null, 2));
+    return;
+  }
+
+  const stateLabel = enabled ? "开启 (on)" : "关闭 (off)";
+  const sourceLabel = explicit ? "显式配置" : "默认开启（未显式配置）";
+  if (action === "status") {
+    console.log(`AWP Autopilot 状态: ${stateLabel} [${sourceLabel}] -> ${wsPath}`);
+  } else {
+    console.log(`已将 AWP Autopilot 设为: ${stateLabel} -> ${wsPath}`);
   }
 }
 
@@ -191,6 +255,8 @@ function main() {
 
   const rest = args.slice(1);
   if (cmd === "init") return forwardScript("init.mjs", rest);
+  if (cmd === "context") return forwardScript("context.mjs", rest);
+  if (cmd === "autopilot") return runAutopilot(rest);
   if (cmd === "check") return forwardScript("check.mjs", rest);
   if (cmd === "archive") return forwardScript("archive.mjs", rest);
   if (cmd === "install") return forwardScript("install.mjs", rest);

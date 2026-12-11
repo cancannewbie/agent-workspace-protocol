@@ -1,21 +1,27 @@
 ---
 name: awp
-description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace and manages local custom skill directories across coding agents. Use when initializing or adopting AWP (初始化/接入项目), starting tasks (开始任务), saving progress and memory (保存进度), handing off (交接任务), resuming tasks (继续任务), accepting and archiving tasks (验收任务), checking consistency (检查项目), or binding local skill directories, loading, searching, wrapping, checking, syncing, importing, and bundling skills (绑定技能目录/加载技能/搜索/包装/检查/同步/引入/打包技能)."
+description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace with zero-touch Autopilot mode and manages local custom skill directories across coding agents. Use when initializing or adopting AWP (初始化/接入项目), toggling autopilot or loading minimal context (自动托管/上下文恢复), starting tasks (开始任务), saving progress and memory (保存进度), handing off (交接任务), resuming tasks (继续任务), accepting and archiving tasks (验收任务), checking consistency (检查项目), or binding local skill directories, loading, searching, wrapping, checking, syncing, importing, and bundling skills (绑定技能目录/加载技能/搜索/包装/检查/同步/引入/打包技能)."
 ---
 
 # AWP (Agent Workspace Protocol)
 
-接手或操作工作区前，先定位目标项目根，按顺序读取 `AGENTS.md`、`.awp/workspace.json`、`.awp/TASK.md` 与 `.awp/HANDOFF.md`。仅当涉及方向、阶段、长期知识或协议细节时，按需读取 `.awp/PROJECT.md`、`.awp/PLAN.md`、`.awp/memory/INDEX.md` 及 [协议正文](references/PROTOCOL.md)。
+接手或操作工作区前，先定位项目根，按最小冷启动预算读取 `AGENTS.md`、`.awp/workspace.json`、`.awp/TASK.md`、`.awp/HANDOFF.md` 与 `.awp/memory/INDEX.md`（也可运行 [context.mjs](scripts/context.mjs)）。**禁止全量展开 `.awp/memory/*.md` 正文**，仅命中索引「何时读取」时按需单点读取；涉及方向与阶段时补读 `PROJECT.md` / `PLAN.md` 或 [协议正文](references/PROTOCOL.md)。
+
+## 无感自动托管（Autopilot）
+
+当 `.awp/workspace.json` 的 `autopilot` 不为 `false`（默认开启）时，自动按三档闸门运行（详见 [工作流细则](references/WORKFLOWS.md)）：
+- **L0 零写入**：纯问答、只读查看或无新结论 → 不改 `.awp/`，保持静默；
+- **L1 轻量落盘**：实质推进（新需求/改代码/决策/验收） → 静默更新 `TASK.md` 与精简 5 要素 `HANDOFF.md`，末尾附 1 行 `[AWP]` 状态；
+- **L2 克制记忆**：仅跨任务可复用结论写入 `.awp/memory/` 并登记 `INDEX.md`。通过 `cli.mjs autopilot <on|off|status>` 随时切换。
 
 ## 工作区指令路由
 
-| 用户指令 | 核心操作 | 参考或脚本 |
+| 用户指令 / 命令 | 核心操作 | 参考或脚本 |
 | --- | --- | --- |
-| 初始化项目 / 接入当前项目 | 排他建立或补齐 `.awp/`、`.agents/skills/`，保留既有 `AGENTS.md`（可选 `--merge-agents` / `--with-claude-md`） | [init.mjs](scripts/init.mjs) / [无损接入](references/INITIALIZE.md) |
-| 开始任务 | 确认旧任务已归档，对齐方向后在 `TASK.md` 建新任务并同步 `HANDOFF.md` ID | [工作流细则](references/WORKFLOWS.md) |
-| 保存进度 | 更新 `HANDOFF.md` 实测进展与下一步，并沉淀长期经验到 `.awp/memory/` | [工作流细则](references/WORKFLOWS.md) |
-| 交接任务 / 继续任务 | 写五字段精简交接，或对照 `TASK.md`、`HANDOFF.md` 与工作树现状恢复执行 | [工作流细则](references/WORKFLOWS.md) |
-| 验收任务 / 检查项目 | 复跑验收并归档重算链接，或校验 Schema、无 BOM、大小写、ID 与相对链接 | [archive.mjs](scripts/archive.mjs) / [check.mjs](scripts/check.mjs) |
+| 初始化项目 / 接入当前项目 | 排他建立或补齐 `.awp/`、`.agents/skills/`、含自动托管规则的 `AGENTS.md` 与 `CLAUDE.md` 薄指针（支持 `--no-autopilot` / `--no-claude-md` / `--merge-agents`） | [init.mjs](scripts/init.mjs) / [无损接入](references/INITIALIZE.md) |
+| 恢复最小上下文 / 开关托管 | 输出 `TASK`、`HANDOFF`、`memory/INDEX.md` 与工作树差异摘要；查看或切换 `autopilot` 开关 | [context.mjs](scripts/context.mjs) / [cli.mjs](scripts/cli.mjs) |
+| 开始任务 / 保存进度 / 交接 / 继续 | 归档旧任务、对齐方向建新任务、写五字段精简交接或对照工作树恢复 | [工作流细则](references/WORKFLOWS.md) |
+| 验收任务 / 检查项目 | 复跑验收并归档重算链接，或校验 Schema、`autopilot`、无 BOM、大小写与相对链接 | [archive.mjs](scripts/archive.mjs) / [check.mjs](scripts/check.mjs) |
 
 ## 本地技能目录与加载管理（AWP-005）
 

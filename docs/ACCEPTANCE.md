@@ -181,3 +181,17 @@
   - `npm test`（`node tests/run-all.mjs`）：`12/12` 全绿通过（`T02` 新增 `--merge-agents`、`--with-claude-md` 幂等合并与零写入验证）。
   - `install.mjs --force` + `cli.mjs doctor`（`v0.3.1`）：本机 3 个全局副本（21 个文件）全部 `in-sync`。
   - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.3.1.tgz` 预览通过，全仓脱敏审计 0 泄漏。
+
+## 2026-12-11 无感自动托管模式验收（TASK-012 · v0.4.0）
+
+- **日期与环境**：`2026-12-11`，Windows 11，Node.js `v24.22.2`
+- **新增与升级内容**：
+  - [workspace.schema.json](../schemas/workspace.schema.json) 与最小模板新增可选字段 `autopilot`（默认 `true`，保持 `protocolVersion: "0.1.0"` 完全向后兼容），模板 [AGENTS.md](../.agents/skills/awp/templates/minimal/AGENTS.md) 升级为三档克制落盘规则（L0/L1/L2）。
+  - [init.mjs](../.agents/skills/awp/scripts/init.mjs) 默认开启 `autopilot` 并排他生成 3 行 [CLAUDE.md](../CLAUDE.md) 薄指针引用 `@AGENTS.md`（支持 `--no-autopilot` / `--no-claude-md` / `--merge-agents`），[check.mjs](../.agents/skills/awp/scripts/check.mjs) 校验 `autopilot` 布尔类型。
+  - 新增 [context.mjs](../.agents/skills/awp/scripts/context.mjs) 与 `awp context` / `awp autopilot <status|on|off>` 子命令，输出最小冷启动上下文与 Git 工作树摘要并禁止全量展开 `.awp/memory/*.md` 正文。
+  - 同步升级 [SKILL.md](../.agents/skills/awp/SKILL.md)、[PROTOCOL.md](../.agents/skills/awp/references/PROTOCOL.md)、[WORKFLOWS.md](../.agents/skills/awp/references/WORKFLOWS.md)、[INITIALIZE.md](../.agents/skills/awp/references/INITIALIZE.md)、`specification/AWP-001/004/006.md`、[README.md](../README.md)、[QUICK_START.md](../docs/QUICK_START.md)、[package.json](../package.json) 与 [CHANGELOG.md](../CHANGELOG.md)（`v0.4.0`）。
+- **验证结果**：
+  - `npm test`（`node tests/run-all.mjs`）：`13/13` 全绿通过（适配 `T02` 并新增 `T13` 验证默认 `autopilot: true`、薄指针不复制正文、`awp autopilot off/on/status`、老项目向后兼容、`awp context` 禁止展开记忆正文及 Git 工作树脏状态检测）。
+  - `node .agents/skills/awp/scripts/check.mjs --target .`：0 错误、0 警告（`projectId=agent-workspace-protocol, autopilot=on, taskId=TASK-012`）。
+  - `install.mjs --force` + `cli.mjs doctor`（`v0.4.0`）：本机 `~/.agents/skills/awp`、`~/.codex/skills/awp`、`~/.claude/skills/awp`（22 个文件）全部 `in-sync`。
+  - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.4.0.tgz`（42 个发行文件）预览通过，全仓路径脱敏 0 泄漏。

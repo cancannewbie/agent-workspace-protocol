@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  lstatSafe,
+  parseArgs,
+  parseTaskAndHandoff,
+  readFileBufferChecked,
+} from "./_shared.mjs";
+
+function readOptionalText(filePath) {
+  const stat = lstatSafe(filePath);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+    return { exists: false, text: "" };
+  }
+  return { exists: true, text: readFileBufferChecked(filePath).text };
+}
+
+function countMemoryBodyFiles(memoryDir) {
+  const stat = lstatSafe(memoryDir);
+  if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
+    return 0;
+  }
+  let count = 0;
+  for (const entry of fs.readdirSync(memoryDir, { withFileTypes: true })) {
+    if (entry.name === "INDEX.md") continue;
+    if (!entry.name.toLowerCase().endsWith(".md")) continue;
+    const subStat = lstatSafe(path.join(memoryDir, entry.name));
+    if (subStat && !subStat.isSymbolicLink() && subStat.isFile()) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function inspectGitWorktree(targetRoot) {
+  const res = spawnSync("git", ["status", "--short", "--branch"], {
+    cwd: targetRoot,
+    encoding: "utf8",
+  });
+  if (res.error || res.status !== 0) {
+    return {
+      available: false,
+      branch: null,
+      dirty: false,
+      changedFiles: [],
+      totalChanged: 0,
+    };
+  }
+
+  const lines = String(res.stdout || "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+$/, ""))
+    .filter(Boolean);
+  let branch = null;
+  const changed = [];
+  for (const line of lines) {
+    if (line.startsWith("## ")) {
+      branch = line.slice(3).trim();
+      continue;
+    }
+    changed.push(line);
+  }
+
+  return {
+    available: true,
+    branch,
+    dirty: changed.length > 0,
+    changedFiles: changed.slice(0, 30),
+    totalChanged: changed.length,
+  };
+}
+
+function main() {
+  const { opts } = parseArgs(process.argv.slice(2), new Set(["target"]));
+  const targetRoot = path.resolve(opts.target || process.cwd());
+
+  const wsPath = path.join(targetRoot, ".awp", "workspace.json");
+  const wsStat = lstatSafe(wsPath);
+  if (!wsStat || wsStat.isSymbolicLink() || !wsStat.isFile()) {
+    console.error(`ERROR: 未找到合法的 .awp/workspace.json: ${wsPath}`);
+    process.exit(1);
+  }
+
+  let workspace;
+  try {
+    workspace = JSON.parse(readFileBufferChecked(wsPath).text);
+  } catch (err) {
+    console.error(`ERROR: .awp/workspace.json 解析失败: ${err.message}`);
+    process.exit(1);
+  }
+
+  const autopilotEnabled = workspace.autopilot !== false;
+  const taskFile = readOptionalText(path.join(targetRoot, ".awp", "TASK.md"));
+  const handoffFile = readOptionalText(path.join(targetRoot, ".awp", "HANDOFF.md"));
+  const indexFile = readOptionalText(path.join(targetRoot, ".awp", "memory", "INDEX.md"));
+
+  const parsedIds = parseTaskAndHandoff(taskFile.text, handoffFile.text);
+  const memoryBodyFilesCount = countMemoryBodyFiles(path.join(targetRoot, ".awp", "memory"));
+  const git = inspectGitWorktree(targetRoot);
+
+  const payload = {
+    ok: true,
+    target: targetRoot,
+    projectId: workspace.projectId || null,
+    protocolVersion: workspace.protocolVersion || null,
+    autopilot: autopilotEnabled,
+    autopilotExplicit: typeof workspace.autopilot === "boolean",
+    taskId: parsedIds.taskId,
+    taskState: parsedIds.taskState,
+    handoffId: parsedIds.handoffId,
+    task: taskFile.text,
+    handoff: handoffFile.text,
+    memoryIndex: indexFile.text,
+    memoryBodyFilesCount,
+    memoryBodiesLoaded: false,
+    git,
+  };
+
+  if (opts.json) {
+    console.log(JSON.stringify(payload, null, 2));
+    return;
+  }
+
+  console.log(`AWP Context (${payload.projectId || "未知"})`);
+  console.log(
+    `- autopilot: ${autopilotEnabled ? "on" : "off"}${payload.autopilotExplicit ? "" : " (default)"}, task: ${payload.taskId || "未知"} (${payload.taskState || "未知"}), handoff: ${payload.handoffId || "未知"}`,
+  );
+  console.log(
+    `- memoryBodiesLoaded: false (共 ${memoryBodyFilesCount} 个记忆正文文件未展开，仅读取 INDEX.md；按需单点读取)`,
+  );
+  if (git.available) {
+    const gitSummary = git.dirty
+      ? `dirty (${git.totalChanged} 项变更: ${git.changedFiles.slice(0, 8).join("; ")}${git.totalChanged > 8 ? " ..." : ""})`
+      : "clean";
+    console.log(`- git (${git.branch || "HEAD"}): ${gitSummary}`);
+  } else {
+    console.log("- git: unavailable");
+  }
+  console.log("\n--- .awp/TASK.md ---");
+  console.log(taskFile.text.trimEnd() || "(缺失)");
+  console.log("\n--- .awp/HANDOFF.md ---");
+  console.log(handoffFile.text.trimEnd() || "(缺失)");
+  console.log("\n--- .awp/memory/INDEX.md ---");
+  console.log(indexFile.text.trimEnd() || "(缺失)");
+}
+
+main();

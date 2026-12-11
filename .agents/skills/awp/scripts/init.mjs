@@ -4,10 +4,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AGENTS_MERGE_SNIPPET,
+  CLAUDE_MERGE_SNIPPET,
+  CLAUDE_POINTER_CONTENT,
   PROTOCOL_NAME,
   PROTOCOL_VERSION,
   PROJECT_ID_RE,
   hasAwpEntryHints,
+  hasClaudePointerHints,
   lstatSafe,
   parseArgs,
   readFileBufferChecked,
@@ -64,6 +67,12 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
       return {
         ok: false,
         reason: `projectId "${String(parsed.projectId)}" 不符合 ^[a-z0-9]+(?:-[a-z0-9]+)*$，已进入只读排查。`,
+      };
+    }
+    if (parsed.autopilot !== undefined && typeof parsed.autopilot !== "boolean") {
+      return {
+        ok: false,
+        reason: `workspace.json autopilot 必须为布尔值（当前为 ${typeof parsed.autopilot}），已进入只读排查。`,
       };
     }
     return { ok: true, skipAwpBranch: false };
@@ -179,12 +188,15 @@ function main() {
     ok: true,
     target: targetRoot,
     projectId,
+    autopilot: !opts["no-autopilot"],
     created: [],
     kept: [],
     conflicts: [],
     agentsEntryGap: false,
     agentsMerged: false,
     agentsMergeSuggestion: null,
+    claudeEntryGap: false,
+    claudeMerged: false,
     skillCopy: "not-requested",
     skillDiffs: [],
   };
@@ -199,6 +211,7 @@ function main() {
         fs.readFileSync(path.join(TEMPLATE_ROOT, ".awp", "workspace.json"), "utf8"),
       );
       wsTemplate.projectId = projectId;
+      wsTemplate.autopilot = !opts["no-autopilot"];
       const wsText = `${JSON.stringify(wsTemplate, null, 2)}\n`;
       ensureFileFromBuffer(path.join(awpDir, "workspace.json"), ".awp/workspace.json", Buffer.from(wsText, "utf8"), report);
 
@@ -250,15 +263,28 @@ function main() {
     }
   }
 
-  // 5b. 可选排他生成极简 CLAUDE.md（指向 AGENTS.md 与 .awp/）
-  if (opts["with-claude-md"]) {
-    const claudeEntry = [
-      "# Claude Code 入口",
-      "",
-      "本项目采用 AWP。请先阅读 [AGENTS.md](AGENTS.md) 与 [.awp/workspace.json](.awp/workspace.json)，接手任务时读取 [当前任务](.awp/TASK.md) 与 [任务交接](.awp/HANDOFF.md)。",
-      "",
-    ].join("\n");
-    ensureFileFromBuffer(path.join(targetRoot, "CLAUDE.md"), "CLAUDE.md", Buffer.from(claudeEntry, "utf8"), report);
+  // 5b. 默认排他生成极简 CLAUDE.md 薄指针（指向 @AGENTS.md；传 --no-claude-md 跳过；--with-claude-md 保持兼容）
+  if (!opts["no-claude-md"] || opts["with-claude-md"]) {
+    const claudeMdPath = path.join(targetRoot, "CLAUDE.md");
+    const claudeStatus = ensureFileFromBuffer(
+      claudeMdPath,
+      "CLAUDE.md",
+      Buffer.from(CLAUDE_POINTER_CONTENT, "utf8"),
+      report,
+    );
+    if (claudeStatus === "kept") {
+      const existingClaude = readFileBufferChecked(claudeMdPath).text;
+      if (!hasClaudePointerHints(existingClaude)) {
+        if (opts["merge-agents"]) {
+          const trimmed = existingClaude.replace(/\s+$/, "");
+          const merged = trimmed ? `${trimmed}\n\n${CLAUDE_MERGE_SNIPPET}\n` : `${CLAUDE_MERGE_SNIPPET}\n`;
+          writeUtf8NoBom(claudeMdPath, merged);
+          report.claudeMerged = true;
+        } else {
+          report.claudeEntryGap = true;
+        }
+      }
+    }
   }
 
   // 6. 可选随项目分发 Skill 包
@@ -269,11 +295,14 @@ function main() {
   if (opts.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(`AWP 初始化完成: ${targetRoot} (projectId=${projectId})`);
+    console.log(`AWP 初始化完成: ${targetRoot} (projectId=${projectId}, autopilot=${report.autopilot ? "on" : "off"})`);
     console.log(`- 新增 (${report.created.length}): ${report.created.join(", ") || "无"}`);
     console.log(`- 保留 (${report.kept.length}): ${report.kept.join(", ") || "无"}`);
     if (report.agentsMerged) {
       console.log("- AGENTS.md 入口合并: 已保留原内容并在末尾幂等追加 AWP 入口。");
+    }
+    if (report.claudeMerged) {
+      console.log("- CLAUDE.md 入口合并: 已保留原内容并在末尾幂等追加 @AGENTS.md 指针。");
     }
     if (report.conflicts.length > 0) {
       console.log(`- 冲突跳过 (${report.conflicts.length}):`);
@@ -282,6 +311,9 @@ function main() {
     if (report.agentsEntryGap) {
       console.log("- AGENTS.md 入口差异: 已保留原文件，缺少 AWP 指引，可单独追加以下内容：");
       console.log(report.agentsMergeSuggestion);
+    }
+    if (report.claudeEntryGap) {
+      console.log("- CLAUDE.md 入口差异: 已保留原文件，缺少 @AGENTS.md 指针（可传 --merge-agents 追加）。");
     }
     if (report.skillDiffs.length > 0) {
       console.log(`- Skill 差异文件 (${report.skillDiffs.length}): ${report.skillDiffs.join(", ")}`);

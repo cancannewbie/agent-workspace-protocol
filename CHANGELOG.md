@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0] - 2026-12-11
+
+### Added
+
+- **无感自动托管模式（AWP Autopilot）**：
+  - [workspace.schema.json](schemas/workspace.schema.json) 与最小模板新增可选布尔字段 `autopilot`（默认 `true`，保持 `protocolVersion: "0.1.0"` 完全向后兼容），支持初始化参数 `--no-autopilot` 与命令行 `awp autopilot <status|on|off>` 随时开关。
+  - [AGENTS.md](.agents/skills/awp/templates/minimal/AGENTS.md) 升级为三档克制落盘协议（L0 纯问答零写入、L1 实质推进静默维护精简五要素交接并附 1 行 `[AWP]` 状态、L2 跨任务硬知识才入记忆）。
+- **自适应薄指针（免多客户端单独维护）**：`awp init` 默认排他生成仅 3 行的 `CLAUDE.md` 薄指针引用 `@AGENTS.md`（可用 `--no-claude-md` 跳过），避免规则在多入口之间复制漂移；存量文件仍原字节保留，传 `--merge-agents` 可幂等补齐。
+- **最小冷启动上下文命令（`awp context`）**：新增 [context.mjs](.agents/skills/awp/scripts/context.mjs)，一次输出 `workspace.json`、`TASK.md`、`HANDOFF.md`、`memory/INDEX.md` 索引与 Git 工作树变更摘要，**硬性禁止全量展开 `.awp/memory/*.md` 正文**；新增 `T13` 自动化验收测试。
+
 ## [0.3.1] - 2026-12-11
 
 ### Added

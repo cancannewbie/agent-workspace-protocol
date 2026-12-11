@@ -17,6 +17,11 @@
     "projectId": {
       "type": "string",
       "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "autopilot": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether AWP Autopilot mode is enabled (defaults to true when omitted)."
     }
   }
 }

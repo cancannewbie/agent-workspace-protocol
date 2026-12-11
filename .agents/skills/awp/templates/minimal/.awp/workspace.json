@@ -1,5 +1,6 @@
 {
   "protocol": "awp",
   "protocolVersion": "0.1.0",
-  "projectId": "template-project"
+  "projectId": "template-project",
+  "autopilot": true
 }

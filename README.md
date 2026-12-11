@@ -8,26 +8,34 @@
 
 ---
 
-## 三大关键能力与真实应用场景
+## 四大关键能力与真实应用场景
 
-### 1. 跨客户端无损接力：换了工具也能直接干，不偏航不丢进度
+### 1. 初始化即无感托管（Autopilot）：对话中全自动接力，且克制不啰嗦
+- **典型场景**：初始化一次后，日常只顾写代码或聊需求，不需要反复手敲“开始任务 / 保存进度 / 交接任务”；开新对话或切换另一款智能体时自动接续进度，同时**不重读全量记忆文件**撑爆上下文。
+- **核心机制**：
+  - **默认开启、随时可开关**：`.awp/workspace.json` 默认启用 `"autopilot": true`（保留 `protocolVersion: "0.1.0"` 完全向后兼容），可随时通过 `awp autopilot off | on | status` 切换。
+  - **三档价值闸门（绝不写流水账）**：纯问答与只读查看**零写入**；实质推进（新需求/改代码/决策/验收）静默维护 `TASK.md` 与精简五要素 `HANDOFF.md`（每项 1~2 行，末尾仅附 1 行 `[AWP]` 状态）；仅跨任务硬知识沉淀到 `.awp/memory/`。
+  - **自适应免单独维护**：根目录 `AGENTS.md` 作为单一规则源，初始化默认排他生成 3 行 `CLAUDE.md` 薄指针（仅引用 `@AGENTS.md`，可用 `--no-claude-md` 关闭），切换 Antigravity / Codex / Claude Code / Cursor 无需分别维护多套规则。
+  - **最小上下文恢复（`awp context`）**：新会话冷启动只读 `TASK.md`、`HANDOFF.md`、`memory/INDEX.md` 索引及工作树变更，**禁止全量展开 `.awp/memory/*.md` 正文**，仅命中索引「何时读取」时单点加载。
+
+### 2. 跨客户端无损接力：换了工具也能直接干，不偏航不丢进度
 - **典型场景**：用 **Antigravity** 拆解需求建好任务 → 切到 **Codex** 补用例写代码 → 转给 **DeepSeek Harness** / **Claude Code** 修复测试 → 最后回到 **Antigravity** 独立复跑验收并归档。
 - **核心保障**：
   - **方向防偏离（`AWP-002`）**：`.awp/PROJECT.md` 与 `.awp/PLAN.md` 锁定目标、**非目标**与工程约束，智能体开新任务或做取舍前强制对齐，冲突时先确认再改写。
   - **交接即实证（`AWP-006`）**：`.awp/HANDOFF.md` 固定五要素（任务 ID、实际进度、实测命令输出/退出码、未完与阻塞、唯一可执行下一步），没有实跑证据的一律标「未验证」。
   - **长期知识沉淀（`AWP-004`）**：把踩坑结论与架构约束记入 `.awp/memory/`，按需索引加载，不污染上下文。
 
-### 2. 本地技能目录统一管理：你的技能，一句话跨端加载与同步
+### 3. 本地技能目录统一管理：你的技能，一句话跨端加载与同步
 - **典型场景**：本地攒了一堆提示词、脚本或半成品技能文件夹，想让不同客户端随时按名称加载、改完一处自动同步所有端、或打包带到离线机器。
 - **开箱即用**：
   - **用户级目录绑定**：`awp skill source add <你的本地目录>` 将配置保存在 `~/.awp/config.json`（不向业务项目写入任何本机路径），智能发现**单技能目录**、**扁平技能库**及**最多 3 层分类目录**。
   - **一句话直接加载**：发送 `使用 AWP 加载技能 <名称或路径>`（或运行 `awp skill load <名称|路径>`），直接返回 `SKILL.md` 正文与附带脚本/文档索引；若遇到无 `SKILL.md` 的裸目录会提示用 `awp skill wrap <目录>` 一键无损包装。
   - **增量同步与离线便携**：本地改完技能后运行 `awp skill sync` 按 SHA-256 仅更新发生变化的客户端副本；运行 `awp skill bundle --all --out ./my-skills-bundle` 导出含纯 Shell / PowerShell 安装器的零 Node.js 离线包。
 
-### 3. 存量项目无损接入 & 确定性体检：零覆盖风险，防跨平台踩坑
+### 4. 存量项目无损接入 & 确定性体检：零覆盖风险，防跨平台踩坑
 - **典型场景**：向一个已有代码、已有 `AGENTS.md` 的老项目接入 AWP，且团队成员同时使用 Windows / macOS / Linux。
 - **开箱即用**：
-  - **安全排他接入**：`awp init` 仅补齐缺失文件，既有 `AGENTS.md` 原字节保留；确认要接入时可加 `--merge-agents`（幂等追加入口）或 `--with-claude-md`（兼容 Claude Code 入口）。
+  - **安全排他接入**：`awp init` 仅补齐缺失文件并默认排他生成 `CLAUDE.md` 薄指针，既有文件原字节保留；确认要合入入口时可加 `--merge-agents`（幂等追加无感托管规则），如需关闭自动托管或跳过薄指针可传 `--no-autopilot` / `--no-claude-md`。
   - **跨平台一键体检**：`awp check` 自动核对 `.awp/workspace.json` Schema、UTF-8 无 BOM、任务/交接 ID 一致性、符号链接/重解析点隔离、全项目 Markdown 断链，以及**磁盘真实文件名大小写**（提前拦截 Windows/macOS 下隐藏的大小写错误，防止迁移到 Linux 后失效）。
 
 ---
@@ -72,7 +80,15 @@ awp install --force
 
 ## 常用自然语言指令 & 本地技能命令速查
 
-### 工作区日常 8 条指令（直接发给任意智能体）
+### 工作区托管控制与日常指令
+
+```sh
+awp init --target <项目目录> --copy-skill   # 一次初始化，默认开启 autopilot 并生成 CLAUDE.md 薄指针
+awp autopilot status | on | off             # 随时查看或开关无感自动托管（或对话说“暂停/开启 AWP 自动托管”）
+awp context                                 # 提取最小冷启动上下文（含 INDEX.md 与工作树状态，不展开记忆正文）
+```
+
+如需显式控制某一步骤，仍可在任意智能体中直接使用 8 条自然语言指令：
 
 | 指令 | 执行效果 |
 | --- | --- |
@@ -101,9 +117,9 @@ awp skill bundle --all --out ./my-skills-bundle # 导出无 Node.js 离线多技
 
 | 客户端 | 项目入口文件 | 技能目录 | 建议初始化参数 |
 | --- | --- | --- | --- |
-| **Antigravity** | `AGENTS.md` | `.agents/skills/` · `~/.agents/skills/` | `awp init --copy-skill` |
+| **Antigravity** | `AGENTS.md` | `.agents/skills/` · `~/.agents/skills/` | `awp init --copy-skill`（默认已开启 Autopilot） |
 | **Codex** | `AGENTS.md` | `.agents/skills/` · `$CODEX_HOME/skills`（`~/.codex/skills`） | `awp init --merge-agents` |
-| **Claude Code** | `CLAUDE.md` / `AGENTS.md` | `.agents/skills/` · `$CLAUDE_CONFIG_DIR/skills`（`~/.claude/skills`） | `awp init --with-claude-md` |
+| **Claude Code** | `CLAUDE.md`（薄指针）→ `AGENTS.md` | `.agents/skills/` · `$CLAUDE_CONFIG_DIR/skills`（`~/.claude/skills`） | `awp init`（默认自动生成薄指针，无需重复维护） |
 | **DeepSeek Harness** | `AGENTS.md` / 显式提示 | `.agents/skills/` | `awp init --copy-skill` |
 | **Cursor / Gemini CLI** | `AGENTS.md` | `~/.cursor/skills/` · `~/.gemini/skills/` | `awp install --clients all --force` |
 
@@ -127,7 +143,8 @@ awp skill bundle --all --out ./my-skills-bundle # 导出无 Node.js 离线多技
 ## 仓库自测与文档导航
 
 ```sh
-npm test            # 运行 T01~T12 全套跨平台自动化验收
+npm test            # 运行 T01~T13 全套跨平台自动化验收
+npm run awp:context # 查看当前最小冷启动上下文（不含全量记忆正文）
 npm run awp:check   # 校验当前工作区结构、Schema、ID 一致性、大小写与相对链接
 npm run awp:doctor  # 核验本机全局 Skill 副本与源包是否完全一致
 ```
