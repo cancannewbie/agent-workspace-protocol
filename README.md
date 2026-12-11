@@ -8,6 +8,20 @@
 
 ---
 
+## ⚡ 一键使用（只看这里就够了）
+
+在你的项目根目录执行一次（需 Node.js >= 18）：
+
+```sh
+npx --yes github:cancannewbie/agent-workspace-protocol init
+```
+
+完成后照常和任意智能体对话即可：任务、交接、记忆会自动维护，开新对话或切换智能体会自动接续，不用记任何指令。想暂停自动托管时执行 `npx --yes github:cancannewbie/agent-workspace-protocol autopilot off`。
+
+> 下面的内容都是进阶说明，按需查阅即可。
+
+---
+
 ## 四大关键能力与真实应用场景
 
 ### 1. 初始化即无感托管（Autopilot）：对话中全自动接力，且克制不啰嗦
