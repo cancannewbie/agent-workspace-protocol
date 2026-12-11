@@ -29,7 +29,18 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
   }
 
   const wsPath = path.join(awpDir, "workspace.json");
-  const wsStat = lstatSafe(wsPath);
+  let wsStat = lstatSafe(wsPath);
+  if (!wsStat && awpStat && awpStat.isDirectory()) {
+    const entries = fs.readdirSync(awpDir).filter((name) => !name.endsWith(".tmp"));
+    if (entries.includes("workspace.json")) {
+      wsStat = lstatSafe(wsPath);
+    } else if (entries.length > 0 && !adoptPartial) {
+      return {
+        ok: false,
+        reason: `.awp 目录已存在文件但缺少 workspace.json，归属未确认，已进入只读排查（如确认为同次初始化中断，可传 --adopt-partial 补齐）。`,
+      };
+    }
+  }
   if (wsStat) {
     if (wsStat.isSymbolicLink() || !wsStat.isFile()) {
       return { ok: false, reason: `.awp/workspace.json 为符号链接或非普通文件，已进入只读排查。` };
@@ -56,16 +67,6 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
       };
     }
     return { ok: true, skipAwpBranch: false };
-  }
-
-  if (awpStat && awpStat.isDirectory()) {
-    const entries = fs.readdirSync(awpDir).filter((name) => !name.endsWith(".tmp"));
-    if (entries.length > 0 && !adoptPartial) {
-      return {
-        ok: false,
-        reason: `.awp 目录已存在文件但缺少 workspace.json，归属未确认，已进入只读排查（如确认为同次初始化中断，可传 --adopt-partial 补齐）。`,
-      };
-    }
   }
   return { ok: true, skipAwpBranch: false };
 }

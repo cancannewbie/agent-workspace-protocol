@@ -212,7 +212,7 @@ async function main() {
       spawnNodeAsync(INIT_JS, ["--target", dir, "--copy-skill", "--json"]),
     ]);
     for (const res of results) {
-      assert.equal(res.status, 0, `concurrent init failed: ${res.stderr}`);
+      assert.equal(res.status, 0, `concurrent init failed: stdout=${res.stdout} stderr=${res.stderr}`);
     }
     const leftovers = walkAllFiles(dir).filter((f) => path.basename(f).endsWith(".tmp"));
     assert.equal(leftovers.length, 0, `leftover tmp files: ${leftovers.join(", ")}`);
