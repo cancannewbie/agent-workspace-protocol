@@ -589,6 +589,22 @@ async function main() {
     assert.equal(chkDefault.ok, true, JSON.stringify(chkDefault.errors));
     assert.equal(chkDefault.info.autopilot, true);
 
+    const agentsTxt = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+    assert.ok(agentsTxt.includes("无需提及 AWP"));
+    assert.ok(agentsTxt.includes("主动询问"));
+    assert.ok(agentsTxt.includes("技能自动路由"));
+
+    const mergeDir = path.join(tmpRoot, "t13-merge-agents");
+    fs.mkdirSync(mergeDir, { recursive: true });
+    fs.writeFileSync(path.join(mergeDir, "AGENTS.md"), "# 已有项目说明\n\n保留原有内容。\n", "utf8");
+    const mergeInit = JSON.parse(runNode(INIT_JS, ["--target", mergeDir, "--merge-agents", "--json"]).stdout);
+    assert.equal(mergeInit.agentsMerged, true);
+    const mergedAgentsTxt = fs.readFileSync(path.join(mergeDir, "AGENTS.md"), "utf8");
+    assert.ok(mergedAgentsTxt.includes("保留原有内容。"));
+    assert.ok(mergedAgentsTxt.includes("无需提及 AWP"));
+    assert.ok(mergedAgentsTxt.includes("主动询问"));
+    assert.ok(mergedAgentsTxt.includes("技能自动路由"));
+
     // 2. --no-autopilot 与 --no-claude-md
     const dirNoAuto = path.join(tmpRoot, "t13-no-auto");
     assert.equal(runNode(INIT_JS, ["--target", dirNoAuto, "--no-autopilot", "--no-claude-md"]).status, 0);

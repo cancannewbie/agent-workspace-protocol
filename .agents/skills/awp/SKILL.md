@@ -9,10 +9,12 @@ description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace 
 
 ## 无感自动托管（Autopilot）
 
-当 `.awp/workspace.json` 的 `autopilot` 不为 `false`（默认开启）时，自动按三档闸门运行（详见 [工作流细则](references/WORKFLOWS.md)）：
+当 `.awp/workspace.json` 的 `autopilot` 不为 `false`（默认开启）时，用户无需提及 AWP，全程自动按以下规则运行（详见 [工作流细则](references/WORKFLOWS.md)）：
+- **主动询问接力**：新对话或切换智能体若存在未完成任务且用户开场为打招呼、问现状或宽泛表述，先用 2~3 行简报当前进度与下一步并主动询问继续还是开新任务；直接给具体指令则结合工作树实况判断续接或简短确认切换。
 - **L0 零写入**：纯问答、只读查看或无新结论 → 不改 `.awp/`，保持静默；
-- **L1 轻量落盘**：实质推进（新需求/改代码/决策/验收） → 静默更新 `TASK.md` 与精简 5 要素 `HANDOFF.md`，末尾附 1 行 `[AWP]` 状态；
-- **L2 克制记忆**：仅跨任务可复用结论写入 `.awp/memory/` 并登记 `INDEX.md`。通过 `cli.mjs autopilot <on|off|status>` 随时切换。
+- **L1 轻量落盘**：实质推进（新需求/改代码/决策/验收） → 无需用户提醒即静默更新 `TASK.md` 与精简 5 要素 `HANDOFF.md`，末尾附 1 行 `[AWP]` 状态；
+- **L2 克制记忆**：仅跨任务可复用结论写入 `.awp/memory/` 并登记 `INDEX.md`。通过 `cli.mjs autopilot <on|off|status>` 随时切换；
+- **技能自动路由**：对话中提到加载、搜索、引入、同步或管理技能（无需提及 AWP）时，自动调用 `awp skill` / [skill.mjs](scripts/skill.mjs) 链路处理。
 
 ## 工作区指令路由
 
