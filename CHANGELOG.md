@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.1] - 2026-12-11
+
+### Added
+
+- **存量入口一键收口**：`awp init` 新增可选幂等参数 `--merge-agents`（保留既有 `AGENTS.md` 内容并在末尾追加 AWP 入口，二次运行零写入）与 `--with-claude-md`（排他生成极简 `CLAUDE.md` 指向 `AGENTS.md` 与 `.awp/`）。
+
+### Fixed
+
+- **Git 空目录跟踪修复**：在示例与最小模板补齐 `.agents/skills/.gitkeep`，并让 `init.mjs` 在初始化空 `.agents/skills/` 时自动排他创建 `.gitkeep`，确保项目提交到 Git 后不丢失技能目录。
+- **CI 矩阵与 Action 升级**：[.github/workflows/ci.yml](.github/workflows/ci.yml) 升级至 `actions/checkout@v7` 与 `actions/setup-node@v7`（Node `22`/`24`），消除 Node 20 弃用提示并避免 macOS arm64 并发排队超时。
+
+### Changed
+
+- **突出关键能力的文档重构**：全面升级 [README.md](README.md) 与 [QUICK_START.md](docs/QUICK_START.md)，突出展示“跨客户端无损接力 / 本地技能目录管理 / 存量无损接入与体检”三大核心场景，新增主流客户端兼容矩阵与 GitHub 状态徽章。
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

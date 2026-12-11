@@ -11,7 +11,7 @@ description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace 
 
 | 用户指令 | 核心操作 | 参考或脚本 |
 | --- | --- | --- |
-| 初始化项目 / 接入当前项目 | 排他建立或补齐 `.awp/`、`.agents/skills/`，保留已有 `AGENTS.md` 并给出合并建议 | [init.mjs](scripts/init.mjs) / [无损接入](references/INITIALIZE.md) |
+| 初始化项目 / 接入当前项目 | 排他建立或补齐 `.awp/`、`.agents/skills/`，保留既有 `AGENTS.md`（可选 `--merge-agents` / `--with-claude-md`） | [init.mjs](scripts/init.mjs) / [无损接入](references/INITIALIZE.md) |
 | 开始任务 | 确认旧任务已归档，对齐方向后在 `TASK.md` 建新任务并同步 `HANDOFF.md` ID | [工作流细则](references/WORKFLOWS.md) |
 | 保存进度 | 更新 `HANDOFF.md` 实测进展与下一步，并沉淀长期经验到 `.awp/memory/` | [工作流细则](references/WORKFLOWS.md) |
 | 交接任务 / 继续任务 | 写五字段精简交接，或对照 `TASK.md`、`HANDOFF.md` 与工作树现状恢复执行 | [工作流细则](references/WORKFLOWS.md) |

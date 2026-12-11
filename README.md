@@ -1,35 +1,49 @@
-# Agent Workspace Protocol (AWP) v0.1
+# Agent Workspace Protocol (AWP)
 
-**AWP** 是一个基于项目内纯文本文件（Markdown + JSON）的跨智能体协作协议：不绑定客户端、不依赖数据库或后台进程，让 **Codex / Claude Code / Antigravity / DeepSeek Harness** 等任意具备文件读写能力的编程智能体在同一工作区中无损接力，不偏离方向、不丢失进度。
+[![AWP CI](https://github.com/cancannewbie/agent-workspace-protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/cancannewbie/agent-workspace-protocol/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/cancannewbie/agent-workspace-protocol)](https://github.com/cancannewbie/agent-workspace-protocol/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## 为什么需要 AWP？
-
-- **方向防偏离**：所有智能体先对齐项目目标、非目标与约束，不擅自扩张范围或改写既定架构。
-- **接力零丢失**：跨会话、跨客户端、跨机器切换时，仅凭项目内交接与实测证据恢复执行。
-- **无损接入存量项目**：绝不静默覆写原有 `AGENTS.md` 或已有文件，重跑初始化保证零写入。
-- **零依赖跨平台**：随 Skill 附带零外部依赖 Node.js CLI 与纯脚本降级安装器，覆盖 Windows / macOS / Linux。
+**AWP** 是一套基于项目内纯文本文件（Markdown + JSON）的跨智能体协作协议：不依赖数据库、后台服务或特定 IDE，让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor** 等任意编程智能体在同一工作区中无损接力、统一管理本地技能，并在切换会话或机器后零失真恢复进度。
 
 ---
 
-## 直接从 GitHub 安装（任意机器）
+## 三大关键能力与真实应用场景
 
-### 方式 1：推荐 · 通过 npm / npx 从 GitHub 安装全局 `awp` CLI + Skill（需 Node.js >= 18）
+### 1. 跨客户端无损接力：换了工具也能直接干，不偏航不丢进度
+- **典型场景**：用 **Antigravity** 拆解需求建好任务 → 切到 **Codex** 补用例写代码 → 转给 **DeepSeek Harness** / **Claude Code** 修复测试 → 最后回到 **Antigravity** 独立复跑验收并归档。
+- **核心保障**：
+  - **方向防偏离（`AWP-002`）**：`.awp/PROJECT.md` 与 `.awp/PLAN.md` 锁定目标、**非目标**与工程约束，智能体开新任务或做取舍前强制对齐，冲突时先确认再改写。
+  - **交接即实证（`AWP-006`）**：`.awp/HANDOFF.md` 固定五要素（任务 ID、实际进度、实测命令输出/退出码、未完与阻塞、唯一可执行下一步），没有实跑证据的一律标「未验证」。
+  - **长期知识沉淀（`AWP-004`）**：把踩坑结论与架构约束记入 `.awp/memory/`，按需索引加载，不污染上下文。
+
+### 2. 本地技能目录统一管理：你的技能，一句话跨端加载与同步
+- **典型场景**：本地攒了一堆提示词、脚本或半成品技能文件夹，想让不同客户端随时按名称加载、改完一处自动同步所有端、或打包带到离线机器。
+- **开箱即用**：
+  - **用户级目录绑定**：`awp skill source add <你的本地目录>` 将配置保存在 `~/.awp/config.json`（不向业务项目写入任何本机路径），智能发现**单技能目录**、**扁平技能库**及**最多 3 层分类目录**。
+  - **一句话直接加载**：发送 `使用 AWP 加载技能 <名称或路径>`（或运行 `awp skill load <名称|路径>`），直接返回 `SKILL.md` 正文与附带脚本/文档索引；若遇到无 `SKILL.md` 的裸目录会提示用 `awp skill wrap <目录>` 一键无损包装。
+  - **增量同步与离线便携**：本地改完技能后运行 `awp skill sync` 按 SHA-256 仅更新发生变化的客户端副本；运行 `awp skill bundle --all --out ./my-skills-bundle` 导出含纯 Shell / PowerShell 安装器的零 Node.js 离线包。
+
+### 3. 存量项目无损接入 & 确定性体检：零覆盖风险，防跨平台踩坑
+- **典型场景**：向一个已有代码、已有 `AGENTS.md` 的老项目接入 AWP，且团队成员同时使用 Windows / macOS / Linux。
+- **开箱即用**：
+  - **安全排他接入**：`awp init` 仅补齐缺失文件，既有 `AGENTS.md` 原字节保留；确认要接入时可加 `--merge-agents`（幂等追加入口）或 `--with-claude-md`（兼容 Claude Code 入口）。
+  - **跨平台一键体检**：`awp check` 自动核对 `.awp/workspace.json` Schema、UTF-8 无 BOM、任务/交接 ID 一致性、符号链接/重解析点隔离、全项目 Markdown 断链，以及**磁盘真实文件名大小写**（提前拦截 Windows/macOS 下隐藏的大小写错误，防止迁移到 Linux 后失效）。
+
+---
+
+## 一分钟从 GitHub 安装（支持 Windows / macOS / Linux）
+
+### 方式 1：推荐 · npm / npx 直接从 GitHub 安装全局 `awp` CLI + Skill（需 Node.js >= 18）
 
 ```sh
-# 1. 全局安装 `awp` 命令
 npm install -g github:cancannewbie/agent-workspace-protocol
-
-# 2. 将 AWP Skill 同步到本机各客户端（.agents / .codex / .claude 等）
 awp install --force
 ```
 
-不想全局安装 CLI？可直接一次性运行并安装 Skill：
+免全局安装一次性同步 Skill：`npx --yes github:cancannewbie/agent-workspace-protocol install --force`
 
-```sh
-npx --yes github:cancannewbie/agent-workspace-protocol install --force
-```
-
-### 方式 2：免 Git、免 Node.js · 一行远程命令直接安装 Skill
+### 方式 2：免 Git、免 Node.js · 一行远程脚本安装 Skill
 
 - **macOS / Linux**：
   ```sh
@@ -40,31 +54,64 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
   irm https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-install.ps1 | iex
   ```
 
-安装器会自动识别 `~/.agents/skills`、`$CODEX_HOME/skills`（或 `~/.codex/skills`）、`$CLAUDE_CONFIG_DIR/skills`（或 `~/.claude/skills`），并支持 `AWP_SKILL_TARGETS` 自定义多路径。若只存在 `~/.codex` / `~/.claude` 而尚未创建 `skills/`，会自动补建；若未检测到特定客户端目录，则保底安装至 `~/.agents/skills/awp`。
+安装器会自动识别 `~/.agents/skills`、`$CODEX_HOME/skills`（或 `~/.codex/skills`）、`$CLAUDE_CONFIG_DIR/skills`（或 `~/.claude/skills`），并支持 `AWP_SKILL_TARGETS` 自定义多路径。
 
-### 方式 3：开发者克隆仓库 / 离线便携包 / 随项目分发
+### 方式 3：随项目自包含分发 / 离线便携包 / 克隆源码
 
-- **从源码克隆安装（本地开发或跑测试）**：
+- **随业务仓库零配置分发**（新机器克隆你的项目即自带 AWP，无需提前装全局环境）：
   ```sh
-  git clone https://github.com/cancannewbie/agent-workspace-protocol.git
-  cd agent-workspace-protocol
-  npm link && awp install --force   # 或运行: sh scripts/install.sh --force / powershell -File scripts\install.ps1 -Force
+  awp init --target <项目目录> --copy-skill --merge-agents --with-claude-md
   ```
-- **导出离线便携包（内网 / 无网机器使用，无 Node.js 自动降级）**：
+- **导出 AWP 离线便携包**（拷到无网机器运行 `sh install.sh --force` 或 `.\install.ps1 -Force`）：
   ```sh
   awp bundle --out ./awp-portable
-  # 拷到目标机器后运行: sh install.sh --force （或 .\install.ps1 -Force）
   ```
-- **随项目自包含分发（克隆你的业务仓库即自带 Skill，零机器前置安装）**：
-  ```sh
-  awp init --target <你的项目目录> --copy-skill
-  ```
+- **开发者克隆源码**：`git clone https://github.com/cancannewbie/agent-workspace-protocol.git` 后在根目录运行 `npm link && awp install --force`。
 
 ---
 
-## 六项核心规范
+## 常用自然语言指令 & 本地技能命令速查
 
-| 编号 | 协议规范 | 解决的问题 | 文档 |
+### 工作区日常 8 条指令（直接发给任意智能体）
+
+| 指令 | 执行效果 |
+| --- | --- |
+| `使用 AWP 初始化项目` / `接入当前项目` | 建立或无损补齐 `.awp/`、`.agents/skills/` 与入口，保留既有 `AGENTS.md` |
+| `使用 AWP 开始任务` | 检查旧任务归档，对齐方向后建立任务 ID 与可验证验收条件 |
+| `使用 AWP 保存进度` | 更新 `HANDOFF.md` 实测进展，并沉淀长期经验到 `.awp/memory/` |
+| `使用 AWP 交接任务` / `继续任务` | 输出五字段精简交接，或从工作树实况与交接恢复执行 |
+| `使用 AWP 验收任务` | 独立复跑验证成果，标记完成并归档至 `.awp/archive/`（自动重算相对链接） |
+| `使用 AWP 检查项目` | 校验目录、Schema、UTF-8 无 BOM、磁盘大小写、ID 一致性与全部相对链接 |
+
+### 本地技能目录常用命令（`awp skill`）
+
+```sh
+awp skill source add <你的本地技能目录>         # 绑定本地技能目录（支持嵌套分类，存 ~/.awp/config.json）
+awp skill load <技能名或本地路径>               # 加载技能正文与资源（或对智能体说“使用 AWP 加载技能 ...”）
+awp skill wrap <无 SKILL.md 的裸目录>          # 无损补齐标准 SKILL.md，不改动原有脚本/文档
+awp skill search <关键词>                       # 跨项目、绑定源与全局目录模糊搜索技能
+awp skill sync                                  # 本地改完后按 SHA-256 增量同步到各客户端（加 --to-project 入项目）
+awp skill add <技能名或路径> --target <项目>     # 无损排他引入到某个业务项目
+awp skill bundle --all --out ./my-skills-bundle # 导出无 Node.js 离线多技能便携包
+```
+
+---
+
+## 主流客户端兼容矩阵
+
+| 客户端 | 项目入口文件 | 技能目录 | 建议初始化参数 |
+| --- | --- | --- | --- |
+| **Antigravity** | `AGENTS.md` | `.agents/skills/` · `~/.agents/skills/` | `awp init --copy-skill` |
+| **Codex** | `AGENTS.md` | `.agents/skills/` · `$CODEX_HOME/skills`（`~/.codex/skills`） | `awp init --merge-agents` |
+| **Claude Code** | `CLAUDE.md` / `AGENTS.md` | `.agents/skills/` · `$CLAUDE_CONFIG_DIR/skills`（`~/.claude/skills`） | `awp init --with-claude-md` |
+| **DeepSeek Harness** | `AGENTS.md` / 显式提示 | `.agents/skills/` | `awp init --copy-skill` |
+| **Cursor / Gemini CLI** | `AGENTS.md` | `~/.cursor/skills/` · `~/.gemini/skills/` | `awp install --clients all --force` |
+
+---
+
+## 六项核心规范（v0.1.0 契约）
+
+| 编号 | 协议规范 | 解决的问题 | 规范分卷 |
 | --- | --- | --- | --- |
 | **AWP-001** | Workspace Specification | 工作空间如何组织 | [AWP-001.md](specification/AWP-001.md) |
 | **AWP-002** | **Project Direction（核心）** | 如何确定统一执行方向 | [AWP-002.md](specification/AWP-002.md) |
@@ -73,68 +120,18 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 | **AWP-005** | Skill Management | 如何发现、共享、复用技能 | [AWP-005.md](specification/AWP-005.md) |
 | **AWP-006** | **Handoff & Verification（核心）** | 如何交接任务及验证成果 | [AWP-006.md](specification/AWP-006.md) |
 
-> 其中最重要的是 **AWP-002** 和 **AWP-006**：一个确保智能体不偏离项目方向，一个确保智能体切换后不丢失工作进度。完整单页可携带总纲见 [PROTOCOL.md](.agents/skills/awp/references/PROTOCOL.md)。
+> 完整单页可携带总纲见 [PROTOCOL.md](.agents/skills/awp/references/PROTOCOL.md)，工作区校验 Schema 见 [workspace.schema.json](schemas/workspace.schema.json)。
 
 ---
 
-## 常用 8 条自然语言指令
-
-完成上述安装后，在任意客户端中打开任意项目，直接发送短指令即可触发对应工作流：
-
-| 指令 | 执行效果 |
-| --- | --- |
-| `使用 AWP 初始化项目` | 建立统一工作空间（`.awp/`、`.agents/skills/`、`AGENTS.md`） |
-| `使用 AWP 接入当前项目` | 无损补充缺失协议文件，保留既有 `AGENTS.md` 并给出入口合并建议 |
-| `使用 AWP 开始任务` | 检查旧任务归档，对齐方向后建立任务 ID 与可验证验收条件 |
-| `使用 AWP 保存进度` | 更新 `HANDOFF.md` 关键进展，并沉淀可复用经验到 `.awp/memory/` |
-| `使用 AWP 交接任务` | 生成精简且可独立恢复的五字段交接文档 |
-| `使用 AWP 继续任务` | 读取核心文件并核对工作树现状，从下一步恢复执行 |
-| `使用 AWP 验收任务` | 独立复跑验证成果，标记完成并按需归档至 `.awp/archive/` |
-| `使用 AWP 检查项目` | 校验目录、Schema、UTF-8 无 BOM、磁盘大小写、ID 一致性与全部相对链接 |
-
----
-
-## 管理本地技能目录与加载你的技能（AWP-005）
-
-安装好全局 `awp` 命令后，你可以把本地任意位置的技能目录交给 AWP 统一加载、搜索、包装与增量同步（本地源列表保存在 `~/.awp/config.json`，不会泄漏到业务项目中）：
-
-```sh
-# 1. 绑定你的本地技能目录（支持单技能、技能库或嵌套分类目录；也可用环境变量 AWP_SKILL_SOURCES）
-awp skill source add <你的本地技能目录>
-
-# 2. 用 AWP 加载技能（按名称从绑定源加载，或直接传入本地路径；在智能体中也可直接说“使用 AWP 加载技能 <名称或路径>”）
-awp skill load <技能名或本地路径>
-
-# 3. 如果目录里还没有 SKILL.md，无损一键包装后再加载
-awp skill wrap <你的脚本或文档目录>
-
-# 4. 模糊搜索 / 规范体检 / 一键增量同步到各客户端 / 引入项目 / 导出离线便携包
-awp skill search <关键词>
-awp skill check <技能名或目录>
-awp skill sync                                     # 源目录改了代码后，按 SHA-256 增量同步到各客户端
-awp skill add <技能名或路径> --target <业务项目>     # 无损引入到某个业务项目
-awp skill bundle --all --out ./my-skills-bundle    # 导出含无 Node.js 安装器的离线便携包
-```
-
----
-
-## 仓库开发与自测
+## 仓库自测与文档导航
 
 ```sh
 npm test            # 运行 T01~T12 全套跨平台自动化验收
 npm run awp:check   # 校验当前工作区结构、Schema、ID 一致性、大小写与相对链接
-npm run awp:doctor  # 核验全局 Skill 副本与源包是否 byte-for-byte 一致
+npm run awp:doctor  # 核验本机全局 Skill 副本与源包是否完全一致
 ```
 
----
-
-## 文档导航
-
-- [五分钟接入与跨平台迁移](docs/QUICK_START.md)
-- [六项核心规范索引](specification/README.md) · [workspace.json Schema](schemas/workspace.schema.json)
-- [统一 AWP Skill](.agents/skills/awp/SKILL.md) · [八大工作流细则](.agents/skills/awp/references/WORKFLOWS.md) · [最小模板](.agents/skills/awp/templates/minimal/)
-- [报销汇总示例](examples/expense-report/README.md)
-- [协议验收记录](docs/ACCEPTANCE.md) · [可复现用例](tests/SCENARIOS.md) · [路线图](docs/ROADMAP.md)
-- [变更日志](CHANGELOG.md) · [MIT 许可协议](LICENSE)
-
-本项目自身使用 AWP 维护，从 [AGENTS.md](AGENTS.md) 进入。
+- [五分钟接入与跨平台迁移](docs/QUICK_START.md) · [八大工作流细则](.agents/skills/awp/references/WORKFLOWS.md) · [最小模板](.agents/skills/awp/templates/minimal/)
+- [报销汇总示例](examples/expense-report/README.md) · [协议验收记录](docs/ACCEPTANCE.md) · [可复现用例](tests/SCENARIOS.md) · [路线图](docs/ROADMAP.md)
+- [变更日志](CHANGELOG.md) · [MIT 许可协议](LICENSE) · 本项目自身使用 [AGENTS.md](AGENTS.md) 进入维护。

@@ -1,9 +1,9 @@
 # 当前任务
 
-- ID：TASK-010
+- ID：TASK-011
 - 状态：已完成
-- 目标与范围：围绕“提供本地技能目录并用 AWP 命令加载/管理技能”的真实工作流，增强 `awp skill`（`source`、`load`、`search`、`wrap`、`sync` 及全命令路径/绑定源自动识别）与 `SKILL.md` 路由，覆盖单技能目录、标准技能库、多层分类目录、无 `SKILL.md` 裸目录、同名阴影冲突、模糊检索、失效源清理与跨项目隐私隔离，完成后通过 `T12` 并发布 `v0.3.0`。
+- 目标与范围：补齐 `awp init --merge-agents`、`--with-claude-md`、CI Action 升级消除 Node 20 弃用提示，并深度重构 `README.md` 突出三大关键能力与真实应用场景、补充主流客户端兼容矩阵，最后发布 `v0.3.1` 至 GitHub。
 - 验收条件及验证方式：
-  1. 用户级配置与多形态发现：`_shared.mjs` 提供 `~/.awp/config.json` 读写（绝不污染业务项目）与 `discoverSkillsInDir`（单技能/标准库/多层嵌套最多 3 层）。
-  2. 全流程命令增强：`skill.mjs` 实现 `source add/list/remove/prune`、`load <name|path>`（含裸目录退出码 `2` 引导 `wrap`、未命中模糊候选退出码 `1`、同名阴影提醒）、`search`、`wrap`、`sync`，且 `list`/`check`/`install`/`add`/`doctor`/`bundle` 全面支持直接传路径与自动读取绑定源。
-  3. 测试与发布：`SKILL.md` ≤ 60 行；`npm test`（含 `T12`）12/12 全绿；`cli.mjs doctor` 全 `in-sync`；全仓脱敏 0 泄漏；发布 `v0.3.0` 至 GitHub。
+  1. `init.mjs` 扩展：`--merge-agents` 对缺失入口的存量 `AGENTS.md` 幂等追加提示并保留原内容，二次运行零写入；`--with-claude-md` 排他生成极简 `CLAUDE.md`。
+  2. 文档与 CI 升级：`README.md` 突出三大关键能力与应用场景并附客户端兼容矩阵；`docs/QUICK_START.md`、`SKILL.md` 与 `CHANGELOG.md` 同步更新；`.github/workflows/ci.yml` 升级 `actions/checkout@v7` 与 `actions/setup-node@v7`（Node 22/24）。
+  3. 测试与发布：`npm test`（含 `T02` 新增断言）全绿、`cli.mjs doctor`（`v0.3.1`）全 `in-sync`、全仓脱敏 0 泄漏、`v0.3.1` 成功发布且 GitHub Actions CI 全绿零弃用警告。

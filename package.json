@@ -1,6 +1,6 @@
 {
   "name": "agent-workspace-protocol",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "File-based Agent Workspace Protocol (.awp/) for sharing project direction, tasks, memory, skills, and handoffs across coding agents.",
   "license": "MIT",
   "author": "cancannewbie",

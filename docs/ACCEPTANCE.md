@@ -169,3 +169,15 @@
   - `npm test`（`node tests/run-all.mjs`）：`12/12` 全部通过（新增 `T12` 覆盖单技能/嵌套/同名/裸目录发现、`load` 名称与路径加载、`wrap` 无损包装、`search`、`sync` 增量同步、`source remove/prune` 与配置零泄漏）。
   - `install.mjs --force` + `cli.mjs doctor`（`v0.3.0`）：本机 `~/.agents/skills/awp`、`~/.codex/skills/awp`、`~/.claude/skills/awp` 共 20 个文件全部 `in-sync`。
   - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.3.0.tgz`（40 个发行文件）预览通过，全仓脱敏审计 0 泄漏。
+
+## 2026-12-11 小收口、README 重构与 CI 升级验证（TASK-011 · v0.3.1）
+
+- **日期与环境**：`2026-12-11`，Windows 11，Node.js `v24.22.2`
+- **新增与升级内容**：
+  - [init.mjs](../.agents/skills/awp/scripts/init.mjs) 新增显式幂等选项 `--merge-agents` 与 `--with-claude-md`，并在空 `.agents/skills/` 场景自动排他补建 `.gitkeep`。
+  - 重构 [README.md](../README.md) 突出“跨客户端无损接力 / 本地技能目录管理 / 存量无损接入与体检”三大关键能力与应用场景，新增主流客户端兼容矩阵与状态徽章，同步更新 [QUICK_START.md](../docs/QUICK_START.md)、[SKILL.md](../.agents/skills/awp/SKILL.md) 与 [CHANGELOG.md](../CHANGELOG.md)（`v0.3.1`）。
+  - [ci.yml](../.github/workflows/ci.yml) 升级至 `actions/checkout@v7` 与 `actions/setup-node@v7`（Node `22`/`24`），消除 Node 20 弃用提示。
+- **验证结果**：
+  - `npm test`（`node tests/run-all.mjs`）：`12/12` 全绿通过（`T02` 新增 `--merge-agents`、`--with-claude-md` 幂等合并与零写入验证）。
+  - `install.mjs --force` + `cli.mjs doctor`（`v0.3.1`）：本机 3 个全局副本（21 个文件）全部 `in-sync`。
+  - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.3.1.tgz` 预览通过，全仓脱敏审计 0 泄漏。

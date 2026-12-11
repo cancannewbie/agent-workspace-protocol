@@ -50,6 +50,10 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
   ```sh
   awp init --target <项目目录> --copy-skill
   ```
+  如接入**存量项目**且希望一键把 AWP 入口追加到已有 `AGENTS.md`（或同时为 Claude Code 生成极简 `CLAUDE.md`），可显式追加参数：
+  ```sh
+  awp init --target <项目目录> --copy-skill --merge-agents --with-claude-md
+  ```
   把 `.agents/skills/awp/` 随业务代码提交进 Git，任意新机器克隆项目即可直接生效。
 
 ### 常用维护、环境变量与自定义技能管理

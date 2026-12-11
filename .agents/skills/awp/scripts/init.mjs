@@ -10,9 +10,11 @@ import {
   hasAwpEntryHints,
   lstatSafe,
   parseArgs,
+  readFileBufferChecked,
   sha256Buffer,
   toProjectId,
   writeFileExclusive,
+  writeUtf8NoBom,
 } from "./_shared.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -180,6 +182,7 @@ function main() {
     kept: [],
     conflicts: [],
     agentsEntryGap: false,
+    agentsMerged: false,
     agentsMergeSuggestion: null,
     skillCopy: "not-requested",
     skillDiffs: [],
@@ -227,16 +230,34 @@ function main() {
     }
   }
 
-  // 5. 根 AGENTS.md（已有则绝不修改）
+  // 5. 根 AGENTS.md（默认保留原字节；传 --merge-agents 时幂等追加入口）
   const agentsMdPath = path.join(targetRoot, "AGENTS.md");
   const agentsMdBuf = fs.readFileSync(path.join(TEMPLATE_ROOT, "AGENTS.md"));
   const agentsStatus = ensureFileFromBuffer(agentsMdPath, "AGENTS.md", agentsMdBuf, report);
   if (agentsStatus === "kept") {
-    const existingText = fs.readFileSync(agentsMdPath, "utf8");
+    const existingText = readFileBufferChecked(agentsMdPath).text;
     if (!hasAwpEntryHints(existingText)) {
-      report.agentsEntryGap = true;
-      report.agentsMergeSuggestion = AGENTS_MERGE_SNIPPET;
+      if (opts["merge-agents"]) {
+        const trimmed = existingText.replace(/\s+$/, "");
+        const merged = trimmed ? `${trimmed}\n\n${AGENTS_MERGE_SNIPPET}\n` : `${AGENTS_MERGE_SNIPPET}\n`;
+        writeUtf8NoBom(agentsMdPath, merged);
+        report.agentsMerged = true;
+      } else {
+        report.agentsEntryGap = true;
+        report.agentsMergeSuggestion = AGENTS_MERGE_SNIPPET;
+      }
     }
+  }
+
+  // 5b. 可选排他生成极简 CLAUDE.md（指向 AGENTS.md 与 .awp/）
+  if (opts["with-claude-md"]) {
+    const claudeEntry = [
+      "# Claude Code 入口",
+      "",
+      "本项目采用 AWP。请先阅读 [AGENTS.md](AGENTS.md) 与 [.awp/workspace.json](.awp/workspace.json)，接手任务时读取 [当前任务](.awp/TASK.md) 与 [任务交接](.awp/HANDOFF.md)。",
+      "",
+    ].join("\n");
+    ensureFileFromBuffer(path.join(targetRoot, "CLAUDE.md"), "CLAUDE.md", Buffer.from(claudeEntry, "utf8"), report);
   }
 
   // 6. 可选随项目分发 Skill 包
@@ -250,6 +271,9 @@ function main() {
     console.log(`AWP 初始化完成: ${targetRoot} (projectId=${projectId})`);
     console.log(`- 新增 (${report.created.length}): ${report.created.join(", ") || "无"}`);
     console.log(`- 保留 (${report.kept.length}): ${report.kept.join(", ") || "无"}`);
+    if (report.agentsMerged) {
+      console.log("- AGENTS.md 入口合并: 已保留原内容并在末尾幂等追加 AWP 入口。");
+    }
     if (report.conflicts.length > 0) {
       console.log(`- 冲突跳过 (${report.conflicts.length}):`);
       for (const c of report.conflicts) console.log(`  * ${c}`);

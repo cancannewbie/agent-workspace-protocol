@@ -126,6 +126,27 @@ async function main() {
     assert.equal(r2.created.length, 0);
     const snap2 = snapshotFiles(dir);
     assert.deepEqual(snap2, snap1);
+
+    // 显式 --merge-agents 与 --with-claude-md：幂等追加入口并生成极简 CLAUDE.md
+    const r3 = JSON.parse(runNode(INIT_JS, ["--target", dir, "--merge-agents", "--with-claude-md", "--json"]).stdout);
+    assert.equal(r3.agentsMerged, true);
+    assert.equal(r3.agentsEntryGap, false);
+    assert.ok(r3.created.includes("CLAUDE.md"));
+    const mergedAgents = fs.readFileSync(agentsPath, "utf8");
+    assert.ok(mergedAgents.includes("# Existing Guide") && mergedAgents.includes(".awp/workspace.json"));
+    assert.ok(fs.existsSync(path.join(dir, "CLAUDE.md")));
+
+    const snap3 = snapshotFiles(dir);
+    await sleep(1100);
+    const r4 = JSON.parse(runNode(INIT_JS, ["--target", dir, "--merge-agents", "--with-claude-md", "--json"]).stdout);
+    assert.equal(r4.created.length, 0);
+    assert.equal(r4.agentsMerged, false);
+    assert.deepEqual(snapshotFiles(dir), snap3);
+
+    const chkMerged = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
+    assert.equal(chkMerged.ok, true, JSON.stringify(chkMerged.errors));
+    assert.equal(chkMerged.errors.length, 0);
+    assert.equal(chkMerged.warnings.length, 0, JSON.stringify(chkMerged.warnings));
   });
 
   // T03 未知版本与无效 JSON 只读拒绝
