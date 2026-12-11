@@ -52,8 +52,12 @@ TARGET_DIR="${TARGET_ARG:-$(pwd)}"
 
 # Prefer Node.js >= 18 init.mjs when available unless --no-node is requested
 if [ "$NO_NODE" -eq 0 ] && command -v node >/dev/null 2>&1; then
-  NODE_MAJOR=$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)
-  if [ "$NODE_MAJOR" -ge 18 ] 2>/dev/null; then
+  NODE_VER=$(node -v 2>/dev/null || echo '')
+  NODE_MAJOR=$(printf '%s' "$NODE_VER" | sed 's/^v//; s/\..*//')
+  case "$NODE_MAJOR" in
+    ''|*[!0-9]*) NODE_MAJOR=0 ;;
+  esac
+  if [ "$NODE_MAJOR" -ge 18 ]; then
     set -- --target "$TARGET_DIR"
     [ -n "$PROJECT_ID" ] && set -- "$@" --project-id "$PROJECT_ID"
     [ "$NO_AUTOPILOT" -eq 1 ] && set -- "$@" --no-autopilot

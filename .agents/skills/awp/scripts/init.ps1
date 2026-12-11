@@ -19,7 +19,10 @@ if (-not $NoNode) {
   if ($nodeCmd) {
     $nodeMajor = 0
     try {
-      $nodeMajor = [int](& node -p 'Number(process.versions.node.split(".")[0])')
+      $verText = (& node -v | Out-String).Trim()
+      if ($verText -match '^v?(\d+)') {
+        $nodeMajor = [int]$Matches[1]
+      }
     } catch {
       $nodeMajor = 0
     }
