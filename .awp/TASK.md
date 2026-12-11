@@ -1,9 +1,9 @@
 # 当前任务
 
-- ID：TASK-012
+- ID：TASK-013
 - 状态：已完成
-- 目标与范围：实现 AWP 无感自动托管模式（Autopilot）：保持 `protocolVersion: "0.1.0"` 向后兼容，新增 `autopilot` 默认开启开关与 `awp autopilot` 控制、三档克制落盘规则、SSOT `AGENTS.md` + `CLAUDE.md` 薄指针自适应多客户端、`awp context` 最小冷启动上下文恢复（禁止展开全量记忆正文），同步升级文档至 `v0.4.0`、补充 `T13` 自动化验收测试并发布至 GitHub。
+- 目标与范围：新增不依赖 Node.js、不依赖 Git 的跨平台普适一键初始化脚本（`.agents/skills/awp/scripts/init.sh`、`init.ps1` 与 `scripts/remote-init.sh`、`remote-init.ps1`），更新 `README.md` 顶部一键入口与 `docs/QUICK_START.md`，在三平台 CI 纳入纯 Shell / 纯 PowerShell 无 Node 降级初始化实测，并发布 `v0.4.1`。
 - 验收条件及验证方式：
-  1. Schema 与脚本能力：`schemas/workspace.schema.json`、`init.mjs`、`check.mjs`、`cli.mjs` 与新增 `context.mjs` 完整支持 `autopilot` 开关、薄指针自适应及最小冷启动上下文（不展开 `.awp/memory/*.md` 正文）。
-  2. 文档与模板一致性：根目录 `AGENTS.md` / `CLAUDE.md`、模板、协议规范（`PROTOCOL.md` / `specification/`）、`SKILL.md`、`README.md`、`docs/QUICK_START.md` 与 `CHANGELOG.md` 同步升级至 `0.4.0`。
-  3. 自动化与发布验证：`npm test`（`T01`~`T13`）全绿、`check.mjs --target .` 0 错误 0 警告、`cli.mjs doctor`（`v0.4.0`）全 `in-sync`、全仓脱敏 0 泄漏、`v0.4.0` 发布至 GitHub 且 CI 全绿。
+  1. 零 Node.js 初始化：`init.ps1 -NoNode` 与 `init.sh --no-node` 均可排他无损生成符合协议的工作区（UTF-8 无 BOM、默认 `autopilot: true`、3 行 `CLAUDE.md` 薄指针），且产物通过 `check.mjs`（0 错误 0 警告）、二次重跑不覆盖既有文件。
+  2. 远程一键入口与文档：`scripts/remote-init.sh` 与 `scripts/remote-init.ps1` 语法正确，支持 `curl | sh` 与 `irm | iex` 直接在当前目录一键初始化；`README.md` 与 `docs/QUICK_START.md` 优先突出零依赖入口。
+  3. 自动化与发布验证：`npm test`（13/13）全绿、`check.mjs --target .` 0 错误 0 警告、`cli.mjs doctor`（`v0.4.1`）全 `in-sync`、`v0.4.1` 推送至 GitHub 且三平台 CI（含无 Node 初始化实测）全绿。

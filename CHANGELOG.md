@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.1] - 2026-12-11
+
+### Added
+
+- **零 Node.js 跨平台一键初始化**：
+  - 新增 [.agents/skills/awp/scripts/init.sh](.agents/skills/awp/scripts/init.sh)（POSIX `sh`）与 [.agents/skills/awp/scripts/init.ps1](.agents/skills/awp/scripts/init.ps1)（Windows PowerShell），存在 Node.js >= 18 时自动转发 `init.mjs`，无 Node.js 时纯原生原子排他创建 UTF-8 无 BOM 工作区与 `CLAUDE.md` 薄指针。
+  - 新增 [scripts/remote-init.sh](scripts/remote-init.sh)（`curl | sh`）与 [scripts/remote-init.ps1](scripts/remote-init.ps1)（`irm | iex`），无需 Git、无需 Node.js 即可在任意项目根目录一条命令完成初始化。
+  - 更新 [README.md](README.md) 顶部一键使用命令与 [.github/workflows/ci.yml](.github/workflows/ci.yml) 三平台纯脚本无 Node 初始化校验。
+
 ## [0.4.0] - 2026-12-11
 
 ### Added

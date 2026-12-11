@@ -1,6 +1,19 @@
 # 五分钟接入与跨平台迁移
 
-## 一、直接从 GitHub 安装（任意机器）
+## 一、零依赖一键初始化（推荐，无需 Node.js、无需 Git）
+
+在目标项目根目录执行一次即可生成完整工作区并默认开启无感自动托管（`autopilot: true`）：
+
+- **macOS / Linux**：
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-init.sh | sh
+  ```
+- **Windows PowerShell**：
+  ```powershell
+  irm https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-init.ps1 | iex
+  ```
+
+## 二、直接从 GitHub 安装全局 Skill / CLI（任意机器）
 
 ### 方式 1：推荐 · npm / npx 直接从 GitHub 安装（需 Node.js >= 18）
 
@@ -78,7 +91,7 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
   awp skill bundle --all --out ./my-skills-bundle
   ```
 
-## 二、常用 8 条自然语言指令
+## 三、常用 8 条自然语言指令
 
 | 指令 | 执行效果 |
 | --- | --- |
@@ -91,7 +104,7 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 | 使用 AWP 验收任务 | 独立复跑验证成果，标记完成并按需归档至 `.awp/archive/` |
 | 使用 AWP 检查项目 | 校验目录、Schema、UTF-8 无 BOM、磁盘大小写、ID 一致性与全部相对链接 |
 
-## 三、纯提示词降级方案（未安装全局 Skill 且无脚本权限）
+## 四、纯提示词降级方案（未安装全局 Skill 且无脚本权限）
 
 如果目标客户端未自动发现全局或项目内 Skill，在首条消息中指定 Skill 路径（如项目内 `.agents/skills/awp/SKILL.md`）：
 

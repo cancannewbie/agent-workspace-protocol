@@ -195,3 +195,14 @@
   - `node .agents/skills/awp/scripts/check.mjs --target .`：0 错误、0 警告（`projectId=agent-workspace-protocol, autopilot=on, taskId=TASK-012`）。
   - `install.mjs --force` + `cli.mjs doctor`（`v0.4.0`）：本机 `~/.agents/skills/awp`、`~/.codex/skills/awp`、`~/.claude/skills/awp`（22 个文件）全部 `in-sync`。
   - `npm pack --dry-run`：生成 `agent-workspace-protocol-0.4.0.tgz`（42 个发行文件）预览通过，全仓路径脱敏 0 泄漏。
+
+## 2026-12-11 零 Node.js 一键初始化验收（TASK-013 · v0.4.1）
+
+- **日期与环境**：`2026-12-11`，Windows 11，Node.js `v24.22.2`
+- **新增与升级内容**：
+  - 新增 [.agents/skills/awp/scripts/init.sh](../.agents/skills/awp/scripts/init.sh)（POSIX `sh`）与 [.agents/skills/awp/scripts/init.ps1](../.agents/skills/awp/scripts/init.ps1)（Windows PowerShell），存在 Node.js >= 18 时自动转发 [init.mjs](../.agents/skills/awp/scripts/init.mjs)，无 Node.js 时纯原生原子排他创建工作区。
+  - 新增 [scripts/remote-init.sh](../scripts/remote-init.sh)（`curl | sh`）与 [scripts/remote-init.ps1](../scripts/remote-init.ps1)（`irm | iex`），无需 Node.js、无需 Git 即可在当前项目目录一键完成初始化。
+  - 更新 [README.md](../README.md) 顶部一键使用命令、[QUICK_START.md](../docs/QUICK_START.md)、[package.json](../package.json)、[cli.mjs](../.agents/skills/awp/scripts/cli.mjs)、[CHANGELOG.md](../CHANGELOG.md)（`v0.4.1`）与 [.github/workflows/ci.yml](../.github/workflows/ci.yml)（纳入纯脚本无 Node 初始化三平台实测）。
+- **验证结果**：
+  - 纯 PowerShell 无 Node 初始化实测（`init.ps1 -NoNode -Target <tmp>`）：新建 13 项，产物经 `check.mjs` 核验 0 错误 0 警告；二次重跑 `created=0, kept=8` 保留定制 `AGENTS.md` 原字节不动。
+  - `npm test`、`check.mjs --target .`、`install.mjs --force` + `cli.mjs doctor`（`v0.4.1`，24 个文件）、`npm pack --dry-run`（46 个文件）全部通过，三平台 GitHub Actions CI 全绿。

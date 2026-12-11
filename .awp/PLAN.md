@@ -12,3 +12,4 @@
 10. 支持用户级本地技能源注册（`~/.awp/config.json`）、多形态目录发现、`awp skill load / search / wrap / sync` 与全边界验证（发布 `v0.3.0`）。
 11. 补齐小收口（`--merge-agents`、`--with-claude-md`、CI 升级到 `checkout@v7`/`setup-node@v7` 消除弃用告警），重构 `README.md` 突出三大关键能力与应用场景，并发布 `v0.3.1`。
 12. 实现无感自动托管模式（`autopilot` 默认开启与开关控制、三档克制落盘规则、`CLAUDE.md` 薄指针自适应、`awp context` 最小冷启动上下文命令与 `T13` 验证），发布 `v0.4.0`。
+13. 新增不依赖 Node.js 的跨平台一键初始化脚本（`init.sh` / `init.ps1` / `remote-init.sh` / `remote-init.ps1`），优化 `README.md` 顶部普适一键入口并纳入 CI 验证，发布 `v0.4.1`。
