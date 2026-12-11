@@ -13,7 +13,7 @@ export const SKILL_PACKAGE_ITEMS = ["SKILL.md", "references", "templates", "scri
 export const AUTOPILOT_RULE_LINES = [
   "当 `.awp/workspace.json` 中 `autopilot` 不为 `false` 时，用户无需提及 AWP，全程自动遵循以下规则（`false` 时退回手动模式）：",
   "1. **自动接力与主动询问（不读全量记忆）**：新对话或切换智能体时，先静默读 `workspace.json`、`TASK.md`、`HANDOFF.md` 与 `memory/INDEX.md`（禁止批量读 `.awp/memory/*.md` 正文或 `.awp/archive/`，仅命中索引「何时读取」时单点按需读取；涉及方向与阶段时补读 [PROJECT](.awp/PROJECT.md) 与 [PLAN](.awp/PLAN.md)）。若存在未完成任务且用户开场为打招呼、问现状或宽泛表述，先用 2~3 行简报当前进度与下一步并**主动询问是否继续当前任务还是开启新任务**；若用户直接给出具体指令，则结合工作树实况判断续接或先简短确认切换。",
-  "2. **全程记录与克制落盘**：纯问答/只读查看/无新结论时零写入；只要产生实质推进（新需求、代码修改、关键决策、排障结论、验收），无需用户提醒即自动建/更 `TASK.md` 与精简 5 要素 `HANDOFF.md`（每项 1~2 行，禁流水账）；跨任务可复用约定与结论自动写入 `.awp/memory/` 并登记索引。",
+  "2. **写前建档与阶段落盘（抗中途中断）**：纯问答/只读查看/无新结论时零写入；只要接到实质推进需求，**改动业务代码前先落盘 `TASK.md`（目标/步骤/验收）与初始 `HANDOFF.md`**，多步骤任务每完成一个关键子步骤即刷新精简 5 要素 `HANDOFF.md`（每项 1~2 行，禁流水账），避免中途额度耗尽或中断丢失目标；跨任务可复用约定与结论自动写入 `.awp/memory/` 并登记索引。",
   "3. **自动流转**：验收全部通过后自动标记完成，新任务开始前先归档已完成任务；有写入时在回复末尾附 1 行轻量状态（如 `[AWP] TASK-001 进行中 · 已更新交接`），无写入则保持静默。",
   "4. **技能自动路由**：当用户在对话中提到加载、搜索、引入、同步或管理技能（无需提及 AWP）时，优先自动调用 AWP 技能管理链路（`awp skill load/search/wrap/add/sync` 或 `.agents/skills/awp/scripts/skill.mjs`，无脚本时按 `.agents/skills/` 与全局技能目录规则读取）完成处理。",
 ];
