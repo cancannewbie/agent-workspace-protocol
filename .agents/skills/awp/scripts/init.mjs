@@ -217,7 +217,14 @@ function main() {
   const agentsDir = path.join(targetRoot, ".agents");
   let skillsDirReady = false;
   if (ensureDirSafe(agentsDir, ".agents", report)) {
-    skillsDirReady = ensureDirSafe(path.join(agentsDir, "skills"), ".agents/skills", report);
+    const skillsDir = path.join(agentsDir, "skills");
+    skillsDirReady = ensureDirSafe(skillsDir, ".agents/skills", report);
+    if (skillsDirReady && !opts["copy-skill"]) {
+      const existingSkills = fs.readdirSync(skillsDir).filter((name) => !name.endsWith(".tmp"));
+      if (existingSkills.length === 0) {
+        ensureFileFromBuffer(path.join(skillsDir, ".gitkeep"), ".agents/skills/.gitkeep", Buffer.alloc(0), report);
+      }
+    }
   }
 
   // 5. 根 AGENTS.md（已有则绝不修改）

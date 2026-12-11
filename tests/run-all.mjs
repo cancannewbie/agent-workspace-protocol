@@ -99,7 +99,7 @@ async function main() {
     const initRes = runNode(INIT_JS, ["--target", dir, "--copy-skill", "--json"]);
     assert.equal(initRes.status, 0, initRes.stderr);
     const chk = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
-    assert.equal(chk.ok, true);
+    assert.equal(chk.ok, true, JSON.stringify(chk.errors));
     assert.equal(chk.errors.length, 0);
     assert.equal(chk.warnings.length, 0);
     assert.ok(chk.info.checkedLinks > 0);
@@ -246,7 +246,7 @@ async function main() {
     assert.equal(arch.reset, true);
 
     const chk = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
-    assert.equal(chk.ok, true);
+    assert.equal(chk.ok, true, JSON.stringify(chk.errors));
     assert.equal(chk.errors.length, 0);
     assert.equal(chk.info.taskId, "无");
   });
@@ -294,15 +294,15 @@ async function main() {
   // T10 主项目与示例项目体检及实跑
   test("T10 主项目与示例项目体检", () => {
     const mainChk = JSON.parse(runNode(CHECK_JS, ["--target", REPO_ROOT, "--json"]).stdout);
-    assert.equal(mainChk.ok, true);
+    assert.equal(mainChk.ok, true, JSON.stringify(mainChk.errors));
     assert.equal(mainChk.errors.length, 0);
-    assert.equal(mainChk.warnings.length, 0);
+    assert.equal(mainChk.warnings.length, 0, JSON.stringify(mainChk.warnings));
 
     const expDir = path.join(REPO_ROOT, "examples", "expense-report");
     const expChk = JSON.parse(runNode(CHECK_JS, ["--target", expDir, "--json"]).stdout);
-    assert.equal(expChk.ok, true);
+    assert.equal(expChk.ok, true, JSON.stringify(expChk.errors));
     assert.equal(expChk.errors.length, 0);
-    assert.equal(expChk.warnings.length, 0);
+    assert.equal(expChk.warnings.length, 0, JSON.stringify(expChk.warnings));
 
     const expRun = runNode(path.join(expDir, "report.mjs"), ["expenses.csv"], { cwd: expDir });
     assert.equal(expRun.status, 0);
@@ -399,6 +399,11 @@ async function main() {
     const home2 = path.join(tmpRoot, "bundle-home2");
     fs.mkdirSync(path.join(home2, ".codex"), { recursive: true });
     if (process.platform === "win32") {
+      const gitBash = process.env.ProgramFiles ? path.join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "";
+      if (gitBash && fs.existsSync(gitBash)) {
+        const shSyntax = spawnSync(gitBash, ["-n", path.join(portableDir, "install.sh")], { encoding: "utf8" });
+        assert.equal(shSyntax.status, 0, shSyntax.stderr);
+      }
       const psRun = spawnSync(
         "powershell",
         ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(portableDir, "install.ps1"), "-Force", "-HomeDir", home2],
