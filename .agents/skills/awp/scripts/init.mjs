@@ -263,8 +263,15 @@ function resolveHooksSelection(hooksOpt, autoHooksFlag, targetRoot) {
   return { mode: raw, clients: [...new Set(clients)] };
 }
 
+function resolveMcpSelection(mcpOpt, autoMcpFlag) {
+  if (!mcpOpt && !autoMcpFlag) {
+    return "none";
+  }
+  return String(mcpOpt || "auto").trim().toLowerCase();
+}
+
 function main() {
-  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "project-id", "adapters", "hooks"]));
+  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "project-id", "adapters", "hooks", "mcp"]));
   const targetRoot = path.resolve(opts.target || process.cwd());
   const projectId = opts["project-id"] || toProjectId(path.basename(targetRoot));
   let selectedAdapters;
@@ -281,6 +288,7 @@ function main() {
     console.error(`ERROR: ${err.message}`);
     process.exit(1);
   }
+  const mcpMode = resolveMcpSelection(opts.mcp, Boolean(opts["auto-mcp"]));
 
   if (!PROJECT_ID_RE.test(projectId)) {
     console.error(`ERROR: 无效 projectId "${projectId}"，必须匹配 ^[a-z0-9]+(?:-[a-z0-9]+)*$`);
@@ -298,7 +306,31 @@ function main() {
 
   const pre = checkWorkspacePreconditions(targetRoot, Boolean(opts["adopt-partial"]));
   if (!pre.ok) {
-    if (opts.json) {
+    // 6c. 可选自动写入项目级 MCP 配置（--auto-mcp / --mcp）
+  if (mcpMode !== "none") {
+    const mcpScript = fs.existsSync(projectMcpPath) ? projectMcpPath : path.join(__dirname, "mcp.mjs");
+    const mcpRes = spawnSync(
+      process.execPath,
+      [mcpScript, "install", "--client", mcpMode, "--target", targetRoot, "--json"],
+      { encoding: "utf8" },
+    );
+    if (mcpRes.status === 0 && mcpRes.stdout) {
+      try {
+        const mcpJson = JSON.parse(mcpRes.stdout);
+        for (const r of mcpJson.results || []) {
+          if (r.status === "installed") report.mcp.installed.push(r.client);
+          else if (r.status === "updated") report.mcp.updated.push(r.client);
+          else report.mcp.kept.push(r.client);
+        }
+      } catch {
+        // Ignore parse error
+      }
+    } else {
+      report.conflicts.push(`MCP 配置安装失败: ${(mcpRes.stderr || mcpRes.stdout || "").trim()}`);
+    }
+  }
+
+  if (opts.json) {
       console.log(JSON.stringify({ ok: false, target: targetRoot, readOnlyRefusal: pre.reason }, null, 2));
     } else {
       console.error(`READ_ONLY_STOP: ${pre.reason}`);
@@ -335,6 +367,12 @@ function main() {
       installed: [],
       kept: [],
       skipped: [],
+    },
+    mcp: {
+      mode: mcpMode,
+      installed: [],
+      updated: [],
+      kept: [],
     },
     mcpScript: null,
   };
@@ -578,6 +616,30 @@ function main() {
     }
   }
 
+  // 6c. 可选自动写入项目级 MCP 配置（--auto-mcp / --mcp）
+  if (mcpMode !== "none") {
+    const mcpScript = fs.existsSync(projectMcpPath) ? projectMcpPath : path.join(__dirname, "mcp.mjs");
+    const mcpRes = spawnSync(
+      process.execPath,
+      [mcpScript, "install", "--client", mcpMode, "--target", targetRoot, "--json"],
+      { encoding: "utf8" },
+    );
+    if (mcpRes.status === 0 && mcpRes.stdout) {
+      try {
+        const mcpJson = JSON.parse(mcpRes.stdout);
+        for (const r of mcpJson.results || []) {
+          if (r.status === "installed") report.mcp.installed.push(r.client);
+          else if (r.status === "updated") report.mcp.updated.push(r.client);
+          else report.mcp.kept.push(r.client);
+        }
+      } catch {
+        // Ignore parse error
+      }
+    } else {
+      report.conflicts.push(`MCP 配置安装失败: ${(mcpRes.stderr || mcpRes.stdout || "").trim()}`);
+    }
+  }
+
   if (opts.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
@@ -622,9 +684,13 @@ function main() {
         `- 生命周期 Hooks (${report.hooks.mode}): 新增 [${report.hooks.installed.join(", ") || "无"}], 已有保留 [${report.hooks.kept.join(", ") || "无"}]`,
       );
     }
-    if (report.mcpScript) {
+    if (report.mcp.installed.length > 0 || report.mcp.updated.length > 0 || report.mcp.kept.length > 0) {
       console.log(
-        `- 就绪提示: 已内置零依赖 CLI/MCP，可运行 \`node .agents/skills/awp/scripts/cli.mjs mcp config --client codex\` 生成 MCP 配置（无需提醒智能体即可自动托管）。`,
+        `- 项目级 MCP (${report.mcp.mode}): 新增 [${report.mcp.installed.join(", ") || "无"}], 更新 [${report.mcp.updated.join(", ") || "无"}], 已有保留 [${report.mcp.kept.join(", ") || "无"}]（重进项目开对话将自动拉起 awp-mcp）`,
+      );
+    } else if (report.mcpScript) {
+      console.log(
+        `- 就绪提示: 已内置零依赖 CLI/MCP，可运行 \`node .agents/skills/awp/scripts/cli.mjs mcp install --target .\` 写入项目级 MCP 配置。`,
       );
     }
   }

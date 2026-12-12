@@ -12,6 +12,7 @@ NO_AUTOPILOT=0
 NO_CLAUDE_MD=0
 COPY_SKILL=0
 AUTO_HOOKS=0
+AUTO_MCP=0
 LOCAL_STATE=0
 NO_NODE=0
 EXTRA_ARGS=""
@@ -40,6 +41,7 @@ while [ "$#" -gt 0 ]; do
     --no-claude-md) NO_CLAUDE_MD=1 ;;
     --copy-skill) COPY_SKILL=1 ;;
     --auto-hooks) AUTO_HOOKS=1 ;;
+    --auto-mcp) AUTO_MCP=1 ;;
     --local-state) LOCAL_STATE=1 ;;
     --no-node) NO_NODE=1 ;;
     --merge-agents|--with-claude-md|--adopt-partial|--json)
@@ -80,6 +82,7 @@ if [ "$NO_NODE" -eq 0 ] && [ "$NODE_MAJOR" -ge 18 ]; then
   [ "$NO_CLAUDE_MD" -eq 1 ] && set -- "$@" --no-claude-md
   [ "$COPY_SKILL" -eq 1 ] && set -- "$@" --copy-skill
   [ "$AUTO_HOOKS" -eq 1 ] && set -- "$@" --auto-hooks
+  [ "$AUTO_MCP" -eq 1 ] && set -- "$@" --auto-mcp
   [ "$LOCAL_STATE" -eq 1 ] && set -- "$@" --local-state
   for arg in $EXTRA_ARGS; do
     set -- "$@" "$arg"

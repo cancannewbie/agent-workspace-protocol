@@ -3,7 +3,7 @@
 ## 一、零依赖一键初始化（推荐，无需 Node.js、无需 Git）
 
 在目标项目根目录执行**这一条命令**即可全套就绪并默认开启无感自动托管（`autopilot: true`）：
-- **本机已安装 Node.js >= 18**：自动一次性完成 `.awp/` 初始化、多客户端薄指针投影、项目内落盘完整 CLI/MCP 工具（`.agents/skills/awp/`），并为检测到的 `.claude/` / `.cursor/` 自动挂载兜底 Hooks；
+- **本机已安装 Node.js >= 18**：自动一次性完成 `.awp/` 初始化、多客户端薄指针投影、项目内落盘完整 CLI/MCP 工具（`.agents/skills/awp/`），为检测到的 `.claude/` / `.cursor/` 自动挂载兜底 Hooks，并无损写入项目级 MCP 配置（`.codex/config.toml`、`.mcp.json` 等，**关机重启后重新进项目开对话即自动拉起 `awp-mcp`**）；
 - **未安装 Node.js（或版本 < 18）**：自动提示安装 Node.js 官方 LTS 版本（`https://nodejs.org/`），同时先以零依赖纯脚本完成基础工作区初始化；装好 LTS 后重跑同一条命令即自动进入**无损版本升级模式**（完整保留既有任务/交接/记忆/归档）补齐全部 `v1.0.0` 能力：
 
 - **macOS / Linux**：
@@ -74,7 +74,7 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 ### 无感自动托管与冷启动上下文
 
 - **单文件 MCP Server 与客户端生命周期 Hooks（`v1.0.0`）**：
-  - `awp mcp config --client codex|claude|cursor|generic`：一键生成零依赖 `awp-mcp` 配置，暴露 7 个确定性原语工具（强制技能默认装项目内、真实命令签发证据、死胡同记录与恢复）；
+  - `awp mcp install --client all --target .`（或 `awp mcp config`）：无损写入项目级 `.codex/config.toml`、`.mcp.json` 与 `.cursor/mcp.json`，关机重启后重进项目开对话客户端即自动按 stdio 拉起 `awp-mcp`（对话结束自动退出，无常驻内存占用）；
   - `awp hooks install --client all --target .`：自动向 `.claude/settings.json` 与 `.cursor/hooks.json` 挂载 `SessionStart` 与 `Stop` 钩子，崩溃或遗忘交接时自动追加事件日志与隐形快照。
 - **代码锚定记忆代谢、个人大脑与跨仓联邦（`v0.7.0`）**：
   - `awp memory save|audit|confirm|retire|recall`：将长期记忆绑定代码锚点（文件/符号），代码删改自动标记 `suspect`，修改相关文件时精准按路径召回；

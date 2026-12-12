@@ -23,7 +23,7 @@ description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace 
 | 初始化项目 / 接入或升级工作区 | 排他建立/升级 `.awp/`、`.agents/skills/`、`AGENTS.md` 与多客户端薄指针（支持 `--adapters auto\|all\|none` / `--local-state` / `awp adapt`） | [init.mjs](scripts/init.mjs) / [无损接入](references/INITIALIZE.md) |
 | 恢复最小上下文 / 开关托管 / 隐形快照 | 输出最小上下文（支持 `--with-links`）；查看/切换 `autopilot`；用 `awp checkpoint` 留隐形 Git 快照防改坏 | [context.mjs](scripts/context.mjs) / [checkpoint.mjs](scripts/checkpoint.mjs) |
 | 代码锚定记忆代谢 / 个人大脑与跨项目雷达 | 通过 `awp memory` 维护带代码锚点的活记忆（自动标 `suspect`/按路径召回），用 `awp profile` / `awp radar` 管理个人偏好与全局活跃任务 | [memory.mjs](scripts/memory.mjs) / [profile.mjs](scripts/profile.mjs) |
-| MCP 硬工具接入 / 生命周期自动 Hooks | 启动零依赖 `awp mcp` 暴露 7 个硬原语或生成客户端配置；用 `awp hooks` 挂接 `SessionStart`/`Stop` 自动快照兜底 | [mcp.mjs](scripts/mcp.mjs) / [hooks.mjs](scripts/hooks.mjs) |
+| MCP 硬工具接入 / 生命周期自动 Hooks | 启动零依赖 `awp mcp`（支持 `install`/`status`/`uninstall` 自动写入 `.codex/config.toml`/`.mcp.json`，重启进项目即自动拉起）或用 `awp hooks` 挂接 `SessionStart`/`Stop` | [mcp.mjs](scripts/mcp.mjs) / [hooks.mjs](scripts/hooks.mjs) |
 | 开始任务 / 保存进度 / 交接 / 继续 | 归档旧任务、对齐方向建新任务，或通过 `awp task` / `awp deadend` 维护抗强杀事件状态与死胡同账本 | [工作流细则](references/WORKFLOWS.md) / [state.mjs](scripts/state.mjs) |
 | 验收任务 / 零信任校验 / 检查项目 | 复跑验收并归档重算链接，或用 `awp verify` 签发不可伪造代码树证据（含白名单/连续失败熔断）与 `check.mjs` 校验 | [verify.mjs](scripts/verify.mjs) / [check.mjs](scripts/check.mjs) |
 

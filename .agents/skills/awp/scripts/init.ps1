@@ -6,6 +6,7 @@
   [switch]$NoClaudeMd,
   [switch]$CopySkill,
   [switch]$AutoHooks,
+  [switch]$AutoMcp,
   [switch]$LocalState,
   [switch]$NoNode
 )
@@ -39,6 +40,7 @@ if (-not $NoNode -and $nodeMajor -ge 18) {
   if ($NoClaudeMd) { $nodeArgs += '--no-claude-md' }
   if ($CopySkill) { $nodeArgs += '--copy-skill' }
   if ($AutoHooks) { $nodeArgs += '--auto-hooks' }
+  if ($AutoMcp) { $nodeArgs += '--auto-mcp' }
   if ($LocalState) { $nodeArgs += '--local-state' }
   & node @nodeArgs
   exit $LASTEXITCODE

@@ -10,6 +10,8 @@ COPY_SKILL=1
 [ "${AWP_NO_COPY_SKILL:-0}" = "1" ] && COPY_SKILL=0
 AUTO_HOOKS=1
 [ "${AWP_NO_HOOKS:-0}" = "1" ] && AUTO_HOOKS=0
+AUTO_MCP=1
+[ "${AWP_NO_MCP:-0}" = "1" ] && AUTO_MCP=0
 LOCAL_STATE=0
 [ "${AWP_LOCAL_STATE:-0}" = "1" ] && LOCAL_STATE=1
 NO_AUTOPILOT=0
@@ -32,6 +34,8 @@ while [ "$#" -gt 0 ]; do
     --no-copy-skill) COPY_SKILL=0 ;;
     --auto-hooks) AUTO_HOOKS=1 ;;
     --no-hooks) AUTO_HOOKS=0 ;;
+    --auto-mcp) AUTO_MCP=1 ;;
+    --no-mcp) AUTO_MCP=0 ;;
     --local-state) LOCAL_STATE=1 ;;
     --no-autopilot) NO_AUTOPILOT=1 ;;
     --no-claude-md) NO_CLAUDE_MD=1 ;;
@@ -48,6 +52,7 @@ Options:
   --adapters MODE       auto | all | none | claude,cursor,copilot (default: auto)
   --no-copy-skill       Skip copying .agents/skills/awp into target project
   --no-hooks            Skip auto-installing hooks for detected .claude/.cursor dirs
+  --no-mcp              Skip auto-installing project MCP configs (.codex/config.toml, .mcp.json)
   --local-state         Exclude transient state via .git/info/exclude
   --no-autopilot        Initialize with autopilot disabled
   --no-claude-md        Skip generating thin CLAUDE.md pointer
@@ -96,6 +101,7 @@ set -- --target "$TARGET_ARG"
 [ "$ADAPTERS_ARG" != "auto" ] && set -- "$@" --adapters "$ADAPTERS_ARG"
 [ "$COPY_SKILL" -eq 1 ] && set -- "$@" --copy-skill
 [ "$AUTO_HOOKS" -eq 1 ] && set -- "$@" --auto-hooks
+[ "$AUTO_MCP" -eq 1 ] && set -- "$@" --auto-mcp
 [ "$LOCAL_STATE" -eq 1 ] && set -- "$@" --local-state
 [ "$NO_AUTOPILOT" -eq 1 ] && set -- "$@" --no-autopilot
 [ "$NO_CLAUDE_MD" -eq 1 ] && set -- "$@" --no-claude-md

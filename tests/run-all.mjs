@@ -1712,6 +1712,93 @@ async function main() {
     assert.equal(chkFallback.ok, true, JSON.stringify(chkFallback.errors));
   });
 
+  // T27 一条命令自动写入项目级 MCP 配置与重启自动拉起实测
+  test("T27 一条命令自动写入项目级 MCP 配置与重启自动拉起实测", async () => {
+    const dir = path.join(tmpRoot, "t27-auto-mcp");
+    fs.mkdirSync(path.join(dir, ".codex"), { recursive: true });
+    fs.mkdirSync(path.join(dir, ".cursor"), { recursive: true });
+    const mcpJsonPath = path.join(dir, ".mcp.json");
+    const codexTomlPath = path.join(dir, ".codex", "config.toml");
+    const cursorMcpPath = path.join(dir, ".cursor", "mcp.json");
+
+    fs.writeFileSync(
+      mcpJsonPath,
+      JSON.stringify({ mcpServers: { other: { command: "echo", args: ["hi"] } } }, null, 2) + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(codexTomlPath, 'model = "gpt-5"\n', "utf8");
+
+    const r1 = JSON.parse(
+      runNode(INIT_JS, ["--target", dir, "--copy-skill", "--auto-hooks", "--auto-mcp", "--json"]).stdout,
+    );
+    assert.ok(r1.mcp.installed.includes("codex"));
+    assert.ok(r1.mcp.installed.includes("claude"));
+    assert.ok(r1.mcp.installed.includes("cursor"));
+
+    const mcpCfg = JSON.parse(fs.readFileSync(mcpJsonPath, "utf8"));
+    assert.deepEqual(mcpCfg.mcpServers.other, { command: "echo", args: ["hi"] });
+    assert.ok(mcpCfg.mcpServers.awp && mcpCfg.mcpServers.awp.command === "node");
+    const expectedMcpScript = path.join(dir, ".agents", "skills", "awp", "scripts", "mcp.mjs").split(path.sep).join("/");
+    assert.equal(mcpCfg.mcpServers.awp.args[0], expectedMcpScript);
+
+    const codexToml = fs.readFileSync(codexTomlPath, "utf8");
+    assert.ok(codexToml.includes('model = "gpt-5"'));
+    assert.ok(codexToml.includes("[mcp_servers.awp]"));
+    assert.ok(codexToml.includes(expectedMcpScript));
+    assert.ok(fs.existsSync(cursorMcpPath));
+
+    const stJson = JSON.parse(runNode(CLI_JS, ["mcp", "status", "--client", "all", "--target", dir, "--json"]).stdout);
+    assert.ok(stJson.results.every((r) => r.status === "installed"));
+
+    // 真实模拟关机重启：直接按 .mcp.json 里的 command + args 拉起子进程并完成 initialize 握手
+    const child = spawn(mcpCfg.mcpServers.awp.command, mcpCfg.mcpServers.awp.args, {
+      cwd: dir,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const initReply = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("T27 MCP 拉起超时")), 10000);
+      let buf = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        buf += chunk;
+        const nl = buf.indexOf("\n");
+        if (nl !== -1) {
+          clearTimeout(timer);
+          resolve(JSON.parse(buf.slice(0, nl).trim()));
+        }
+      });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } })}\n`);
+    });
+    assert.equal(initReply.result.serverInfo.name, "awp-mcp");
+    const exitPromise = new Promise((resolve) => child.on("close", (code) => resolve(code)));
+    child.stdin.end();
+    assert.equal(await exitPromise, 0);
+
+    // 二次重跑同一条初始化命令严格零写入幂等
+    const snap = snapshotFiles(dir);
+    await sleep(1100);
+    const r2 = JSON.parse(
+      runNode(INIT_JS, ["--target", dir, "--copy-skill", "--auto-hooks", "--auto-mcp", "--json"]).stdout,
+    );
+    assert.equal(r2.mode, "upgrade");
+    assert.equal(r2.created.length, 0);
+    assert.equal(r2.updated.length, 0);
+    assert.ok(r2.mcp.kept.includes("codex"));
+    assert.ok(r2.mcp.kept.includes("claude"));
+    assert.ok(r2.mcp.kept.includes("cursor"));
+    assert.deepEqual(snapshotFiles(dir), snap);
+
+    // 精准卸载 AWP MCP，保留用户 other 与 model = "gpt-5"
+    const uninst = JSON.parse(runNode(CLI_JS, ["mcp", "uninstall", "--client", "all", "--target", dir, "--json"]).stdout);
+    assert.ok(uninst.results.every((r) => r.status === "uninstalled"));
+    const mcpClean = JSON.parse(fs.readFileSync(mcpJsonPath, "utf8"));
+    assert.deepEqual(mcpClean.mcpServers.other, { command: "echo", args: ["hi"] });
+    assert.equal(mcpClean.mcpServers.awp, undefined);
+    const tomlClean = fs.readFileSync(codexTomlPath, "utf8");
+    assert.ok(tomlClean.includes('model = "gpt-5"'));
+    assert.equal(tomlClean.includes("[mcp_servers.awp]"), false);
+  });
+
   let passed = 0;
   try {
     for (const t of tests) {

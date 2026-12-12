@@ -6,6 +6,7 @@ param(
   [string]$Adapters = 'auto',
   [switch]$NoCopySkill,
   [switch]$NoHooks,
+  [switch]$NoMcp,
   [switch]$LocalState,
   [switch]$NoAutopilot,
   [switch]$NoClaudeMd,
@@ -21,6 +22,7 @@ $effectiveProjectId = if ($ProjectId) { $ProjectId } elseif ($env:AWP_PROJECT_ID
 $effectiveAdapters = if ($Adapters -and $Adapters -ne 'auto') { $Adapters } elseif ($env:AWP_ADAPTERS) { $env:AWP_ADAPTERS } else { 'auto' }
 $useCopySkill = (-not $NoCopySkill) -and ($env:AWP_NO_COPY_SKILL -ne '1')
 $useAutoHooks = (-not $NoHooks) -and ($env:AWP_NO_HOOKS -ne '1')
+$useAutoMcp = (-not $NoMcp) -and ($env:AWP_NO_MCP -ne '1')
 $useLocalState = $LocalState -or ($env:AWP_LOCAL_STATE -eq '1')
 $useNoAutopilot = $NoAutopilot -or ($env:AWP_NO_AUTOPILOT -eq '1')
 $useNoClaudeMd = $NoClaudeMd -or ($env:AWP_NO_CLAUDE_MD -eq '1')
@@ -61,6 +63,7 @@ try {
   if ($effectiveAdapters -and $effectiveAdapters -ne 'auto') { $psArgs['Adapters'] = $effectiveAdapters }
   if ($useCopySkill) { $psArgs['CopySkill'] = $true }
   if ($useAutoHooks) { $psArgs['AutoHooks'] = $true }
+  if ($useAutoMcp) { $psArgs['AutoMcp'] = $true }
   if ($useLocalState) { $psArgs['LocalState'] = $true }
   if ($useNoAutopilot) { $psArgs['NoAutopilot'] = $true }
   if ($useNoClaudeMd) { $psArgs['NoClaudeMd'] = $true }

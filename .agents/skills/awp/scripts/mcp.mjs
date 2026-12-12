@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "./_shared.mjs";
+import { lstatSafe, parseArgs, readFileBufferChecked, writeUtf8NoBom } from "./_shared.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SELF_PATH = fileURLToPath(import.meta.url);
@@ -447,9 +448,181 @@ function startServe() {
   });
 }
 
+function resolveTargetMcpScript(targetRoot, { relative = false } = {}) {
+  const localScript = path.join(path.resolve(targetRoot), ".agents", "skills", "awp", "scripts", "mcp.mjs");
+  const stat = lstatSafe(localScript);
+  const chosen = stat && !stat.isSymbolicLink() && stat.isFile() ? localScript : SELF_PATH;
+  if (relative) {
+    const rel = path.relative(path.resolve(targetRoot), chosen).split(path.sep).join("/");
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      return rel;
+    }
+  }
+  return chosen.split(path.sep).join("/");
+}
+
+function selectMcpClients(rawClient, targetRoot) {
+  const raw = String(rawClient || "auto").trim().toLowerCase();
+  if (raw === "none") return [];
+  if (raw === "all") return ["codex", "claude", "cursor"];
+  if (raw === "auto") {
+    const out = ["codex", "claude"];
+    const cursorDir = lstatSafe(path.join(path.resolve(targetRoot), ".cursor"));
+    if (cursorDir && cursorDir.isDirectory() && !cursorDir.isSymbolicLink()) {
+      out.push("cursor");
+    }
+    return out;
+  }
+  const valid = new Set(["codex", "claude", "cursor"]);
+  const out = [];
+  for (const part of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+    if (!valid.has(part)) {
+      throw new Error(`未知 MCP 客户端 "${part}"，可选: auto, all, none, codex, claude, cursor`);
+    }
+    out.push(part);
+  }
+  return [...new Set(out)];
+}
+
+function manageCodexTomlMcp(targetRoot, mcpArgPath, mode) {
+  const cfgPath = path.join(path.resolve(targetRoot), ".codex", "config.toml");
+  const exists = fs.existsSync(cfgPath);
+  const existing = exists ? readFileBufferChecked(cfgPath).text : "";
+  const startMarker = "# >>> AWP MCP >>>";
+  const endMarker = "# <<< AWP MCP <<<";
+  const block = [
+    startMarker,
+    "[mcp_servers.awp]",
+    'command = "node"',
+    `args = ["${mcpArgPath}", "serve"]`,
+    endMarker,
+  ].join("\n");
+
+  const hasFenced = existing.includes(startMarker) && existing.includes(endMarker);
+  const hasManual = !hasFenced && /^\s*\[mcp_servers\.awp\]\s*$/m.test(existing);
+
+  if (mode === "status") {
+    if (!exists || (!hasFenced && !hasManual)) {
+      return { client: "codex", path: cfgPath, status: "not-installed" };
+    }
+    return { client: "codex", path: cfgPath, status: "installed", manual: hasManual };
+  }
+
+  if (mode === "uninstall") {
+    if (!exists || !hasFenced) {
+      return { client: "codex", path: cfgPath, status: hasManual ? "kept-manual" : "not-installed" };
+    }
+    const sIdx = existing.indexOf(startMarker);
+    const eIdx = existing.indexOf(endMarker, sIdx) + endMarker.length;
+    const before = existing.slice(0, sIdx).replace(/\s+$/, "");
+    const after = existing.slice(eIdx).replace(/^\s+/, "");
+    const merged = before && after ? `${before}\n\n${after}` : `${before || after}`;
+    writeUtf8NoBom(cfgPath, merged ? `${merged.replace(/\s+$/, "")}\n` : "");
+    return { client: "codex", path: cfgPath, status: "uninstalled" };
+  }
+
+  // install
+  if (hasManual) {
+    return { client: "codex", path: cfgPath, status: "kept-manual" };
+  }
+  if (hasFenced) {
+    const sIdx = existing.indexOf(startMarker);
+    const eIdx = existing.indexOf(endMarker, sIdx) + endMarker.length;
+    const curBlock = existing.slice(sIdx, eIdx).replace(/\r\n/g, "\n");
+    if (curBlock === block) {
+      return { client: "codex", path: cfgPath, status: "kept" };
+    }
+    const nextText = existing.slice(0, sIdx) + block + existing.slice(eIdx);
+    writeUtf8NoBom(cfgPath, nextText);
+    return { client: "codex", path: cfgPath, status: "updated" };
+  }
+
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  const trimmed = existing.replace(/\s+$/, "");
+  const nextText = trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
+  writeUtf8NoBom(cfgPath, nextText);
+  return { client: "codex", path: cfgPath, status: "installed" };
+}
+
+function manageJsonMcpConfig(targetRoot, clientName, relFile, mcpArgPath, mode) {
+  const cfgPath = path.join(path.resolve(targetRoot), ...relFile.split("/"));
+  const exists = fs.existsSync(cfgPath);
+  const cfg = exists ? JSON.parse(readFileBufferChecked(cfgPath).text) : {};
+  const existingAwp = cfg?.mcpServers?.awp;
+
+  if (mode === "status") {
+    return {
+      client: clientName,
+      path: cfgPath,
+      status: existingAwp ? "installed" : "not-installed",
+    };
+  }
+
+  if (mode === "uninstall") {
+    if (!exists || !existingAwp) {
+      return { client: clientName, path: cfgPath, status: "not-installed" };
+    }
+    delete cfg.mcpServers.awp;
+    if (Object.keys(cfg.mcpServers).length === 0) {
+      delete cfg.mcpServers;
+    }
+    writeUtf8NoBom(cfgPath, `${JSON.stringify(cfg, null, 2)}\n`);
+    return { client: clientName, path: cfgPath, status: "uninstalled" };
+  }
+
+  // install
+  const desired = {
+    command: "node",
+    args: [mcpArgPath, "serve"],
+  };
+  const same =
+    existingAwp &&
+    existingAwp.command === desired.command &&
+    Array.isArray(existingAwp.args) &&
+    existingAwp.args.length === 2 &&
+    existingAwp.args[0] === desired.args[0] &&
+    existingAwp.args[1] === desired.args[1] &&
+    Object.keys(existingAwp).length === 2;
+  if (same) {
+    return { client: clientName, path: cfgPath, status: "kept" };
+  }
+
+  if (!cfg.mcpServers || typeof cfg.mcpServers !== "object") {
+    cfg.mcpServers = {};
+  }
+  const status = existingAwp ? "updated" : "installed";
+  cfg.mcpServers.awp = desired;
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  writeUtf8NoBom(cfgPath, `${JSON.stringify(cfg, null, 2)}\n`);
+  return { client: clientName, path: cfgPath, status };
+}
+
+function cmdMcpLifecycle(mode, opts) {
+  const targetRoot = path.resolve(opts.target || process.cwd());
+  const clients = selectMcpClients(opts.client || "auto", targetRoot);
+  const mcpArgPath = resolveTargetMcpScript(targetRoot, { relative: Boolean(opts.relative) });
+  const results = [];
+
+  for (const c of clients) {
+    if (c === "codex") results.push(manageCodexTomlMcp(targetRoot, mcpArgPath, mode));
+    else if (c === "claude") results.push(manageJsonMcpConfig(targetRoot, "claude", ".mcp.json", mcpArgPath, mode));
+    else if (c === "cursor") results.push(manageJsonMcpConfig(targetRoot, "cursor", ".cursor/mcp.json", mcpArgPath, mode));
+  }
+
+  if (opts.json) {
+    console.log(JSON.stringify({ ok: true, action: mode, target: targetRoot, mcpScript: mcpArgPath, results }, null, 2));
+  } else {
+    console.log(`AWP MCP ${mode} (${targetRoot}):`);
+    for (const r of results) {
+      console.log(`- [${r.client}] ${r.status} -> ${r.path}`);
+    }
+  }
+}
+
 function cmdConfig(opts) {
   const client = String(opts.client || "generic").trim().toLowerCase();
-  const posixSelf = SELF_PATH.split(path.sep).join("/");
+  const targetRoot = path.resolve(opts.target || process.cwd());
+  const posixSelf = resolveTargetMcpScript(targetRoot, { relative: Boolean(opts.relative) });
   const jsonSnippet = {
     mcpServers: {
       awp: {
@@ -490,7 +663,10 @@ function printHelp() {
 
 用法:
   awp mcp [serve]
-  awp mcp config [--client codex|claude|cursor|generic] [--json]`);
+  awp mcp config    [--client codex|claude|cursor|generic] [--target DIR] [--relative] [--json]
+  awp mcp install   [--client auto|all|codex|claude|cursor] [--target DIR] [--relative] [--json]
+  awp mcp status    [--client auto|all|codex|claude|cursor] [--target DIR] [--json]
+  awp mcp uninstall [--client auto|all|codex|claude|cursor] [--target DIR] [--json]`);
 }
 
 function main() {
@@ -507,8 +683,20 @@ function main() {
   }
 
   if (first === "config") {
-    const { opts } = parseArgs(args.slice(1), new Set(["client"]));
+    const { opts } = parseArgs(args.slice(1), new Set(["client", "target"]));
     cmdConfig(opts);
+    return;
+  }
+
+  if (first === "install" || first === "status" || first === "uninstall") {
+    const { opts } = parseArgs(args.slice(1), new Set(["client", "target"]));
+    try {
+      cmdMcpLifecycle(first, opts);
+    } catch (err) {
+      if (opts.json) console.log(JSON.stringify({ ok: false, error: err.message }, null, 2));
+      else console.error(`ERROR: ${err.message}`);
+      process.exit(1);
+    }
     return;
   }
 
