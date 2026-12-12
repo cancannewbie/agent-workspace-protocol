@@ -71,6 +71,10 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 
 ### 无感自动托管与冷启动上下文
 
+- **代码锚定记忆代谢、个人大脑与跨仓联邦（`v0.7.0`）**：
+  - `awp memory save|audit|confirm|retire|recall`：将长期记忆绑定代码锚点（文件/符号），代码删改自动标记 `suspect`，修改相关文件时精准按路径召回；
+  - `awp profile init|set|show` & `awp radar`：把个人工程偏好/红线留在用户级 `~/.awp/` 跨项目继承，并用 `awp radar` 一览本机所有项目的当前进度；
+  - `--local-state` 与 `links`：团队协作仓用 `awp init --local-state` 把个人断点排除在 `.git/info/exclude`，多仓联调通过 `awp context --with-links` 只读拉取关联仓库摘要。
 - **抗强杀事件内核、死胡同账本与零信任证据（`v0.6.0`）**：
   - `awp task start|plan|step|complete`：结构化事件日志（`.awp/state.json` + `.awp/journal.jsonl`）自动渲染 `TASK.md` 与 `HANDOFF.md`，中断不丢失现场；
   - `awp deadend add|list`：记录已否决路径（`.awp/dead-ends.jsonl`），切换智能体冷启动时置顶高亮，避免重踩死胡同；

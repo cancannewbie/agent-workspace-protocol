@@ -122,6 +122,21 @@ function main() {
       ) {
         errors.push("workspace.json safetyGates 必须为字符串数组");
       }
+      if (ws.localState !== undefined && ws.localState !== "tracked" && ws.localState !== "local-only") {
+        errors.push(`workspace.json localState 必须为 "tracked" 或 "local-only"，实际为 "${String(ws.localState)}"`);
+      }
+      if (ws.links !== undefined) {
+        if (!Array.isArray(ws.links)) {
+          errors.push("workspace.json links 必须为数组");
+        } else {
+          for (const lk of ws.links) {
+            if (!lk || typeof lk !== "object" || typeof lk.id !== "string" || !lk.id.trim() || typeof lk.path !== "string" || !lk.path.trim()) {
+              errors.push("workspace.json links 每项必须包含非空字符串 id 与 path");
+              break;
+            }
+          }
+        }
+      }
     } catch (err) {
       errors.push(`workspace.json 不是合法 JSON: ${err.message}`);
     }

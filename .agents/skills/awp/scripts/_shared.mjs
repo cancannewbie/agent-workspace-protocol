@@ -1044,3 +1044,73 @@ export function getChangedCodeFiles(targetRoot) {
   }
   return [...new Set(changed)];
 }
+
+/**
+ * Resolve user-level AWP home directory (supports --home, AWP_HOME, or os.homedir()).
+ */
+export function resolveAwpHome(explicitHome = null) {
+  const base = explicitHome || (process.env.AWP_HOME && process.env.AWP_HOME.trim()) || os.homedir();
+  return path.resolve(base);
+}
+
+/**
+ * Idempotently add transient AWP state files to .git/info/exclude when localState === "local-only".
+ */
+export function ensureGitLocalStateExclude(targetRoot) {
+  const gitDir = path.join(path.resolve(targetRoot), ".git");
+  const gitStat = lstatSafe(gitDir);
+  if (!gitStat || gitStat.isSymbolicLink() || !gitStat.isDirectory()) {
+    return { applied: false, reason: "no-git-dir" };
+  }
+  const infoDir = path.join(gitDir, "info");
+  const excludePath = path.join(infoDir, "exclude");
+  fs.mkdirSync(infoDir, { recursive: true });
+
+  const startMarker = "# >>> AWP local-only state >>>";
+  const endMarker = "# <<< AWP local-only state <<<";
+  const block = [
+    startMarker,
+    ".awp/state.json",
+    ".awp/journal.jsonl",
+    ".awp/dead-ends.jsonl",
+    ".awp/HANDOFF.md",
+    endMarker,
+  ].join("\n");
+
+  const existing = fs.existsSync(excludePath) ? readFileBufferChecked(excludePath).text : "";
+  if (existing.includes(startMarker) && existing.includes(endMarker)) {
+    const startIdx = existing.indexOf(startMarker);
+    const endIdx = existing.indexOf(endMarker, startIdx) + endMarker.length;
+    const currentBlock = existing.slice(startIdx, endIdx).replace(/\r\n/g, "\n");
+    if (currentBlock === block) {
+      return { applied: false, reason: "already-present", excludePath };
+    }
+    const nextText = existing.slice(0, startIdx) + block + existing.slice(endIdx);
+    writeUtf8NoBom(excludePath, nextText);
+    return { applied: true, reason: "updated", excludePath };
+  }
+
+  const trimmed = existing.replace(/\s+$/, "");
+  const nextText = trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
+  writeUtf8NoBom(excludePath, nextText);
+  return { applied: true, reason: "added", excludePath };
+}
+
+/**
+ * Match a POSIX relative path against a simple glob pattern (*, **, ? or directory prefix).
+ */
+export function matchSimpleGlob(filePath, pattern) {
+  const normPath = String(filePath || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  const normPat = String(pattern || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!normPath || !normPat) return false;
+  if (normPat === normPath) return true;
+  if (normPat.endsWith("/") && normPath.startsWith(normPat)) return true;
+
+  const escaped = normPat
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*\*\//g, "(?:.*/)?")
+    .replace(/\*\*/g, ".*")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, "[^/]");
+  return new RegExp(`^${escaped}$`, "i").test(normPath);
+}

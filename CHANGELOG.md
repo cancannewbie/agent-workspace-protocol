@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.0] - 2026-12-12
+
+### Added
+
+- **代码锚定记忆自动代谢**：
+  - 新增 [.agents/skills/awp/scripts/memory.mjs](.agents/skills/awp/scripts/memory.mjs)（`awp memory save|audit|confirm|retire|recall`），记忆正文支持轻量 YAML frontmatter（`anchors`、`triggers`、`anchorHashes`、`status`），代码锚点删除或被修改时自动标为 `suspect`，支持基于路径 glob 精准召回与过期淘汰保留（防断链）。
+- **用户级个人大脑与跨项目雷达**：
+  - 新增 [.agents/skills/awp/scripts/profile.mjs](.agents/skills/awp/scripts/profile.mjs)（`awp profile` 与 `awp radar`），管理 `~/.awp/profile.json`（偏好与全局红线）及 `~/.awp/registry.json`（本机活跃任务雷达）。
+- **跨仓联邦与团队/个人状态分层**：
+  - [workspace.schema.json](schemas/workspace.schema.json)、[init.mjs](.agents/skills/awp/scripts/init.mjs)（新增 `--local-state`）与 [context.mjs](.agents/skills/awp/scripts/context.mjs)（新增 `--with-links`）支持通过 `links` 只读拉取关联仓库摘要，并通过 `.git/info/exclude` 排除团队仓库中的瞬态断点文件。
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

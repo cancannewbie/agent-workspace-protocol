@@ -1286,6 +1286,164 @@ async function main() {
     }
   });
 
+  // T22 代码锚定记忆自动代谢与按路径精准召回
+  test("T22 代码锚定记忆自动代谢与按路径精准召回", () => {
+    const dir = path.join(tmpRoot, "t22-memory");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+    fs.mkdirSync(path.join(dir, "src", "billing"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "src", "auth"), { recursive: true });
+    const calcFile = path.join(dir, "src", "billing", "calc.mjs");
+    const authFile = path.join(dir, "src", "auth", "login.mjs");
+    fs.writeFileSync(calcFile, "export function sum(a, b) { return a + b; }\n", "utf8");
+    fs.writeFileSync(authFile, "export function login() { return true; }\n", "utf8");
+
+    const save1 = runNode(CLI_JS, [
+      "memory",
+      "save",
+      "--target",
+      dir,
+      "--topic",
+      "billing-rule",
+      "--title",
+      "计费金额规范",
+      "--content",
+      "所有计费函数必须返回整数分。",
+      "--anchors",
+      "src/billing/calc.mjs#sum",
+      "--triggers",
+      "src/billing/**",
+      "--json",
+    ]);
+    assert.equal(save1.status, 0, save1.stderr || save1.stdout);
+
+    const save2 = runNode(CLI_JS, [
+      "memory",
+      "save",
+      "--target",
+      dir,
+      "--topic",
+      "auth-rule",
+      "--title",
+      "认证规则",
+      "--content",
+      "登录令牌有效期 15 分钟。",
+      "--anchors",
+      "src/auth/login.mjs",
+      "--triggers",
+      "src/auth/**",
+      "--json",
+    ]);
+    assert.equal(save2.status, 0, save2.stderr || save2.stdout);
+
+    const auditClean = JSON.parse(runNode(CLI_JS, ["memory", "audit", "--target", dir, "--json"]).stdout);
+    assert.equal(auditClean.total, 2);
+    assert.equal(auditClean.suspect.length, 0);
+
+    // 删掉 sum 函数，audit --update 应把 billing-rule 标为 suspect，而 auth-rule 仍为 active
+    fs.writeFileSync(calcFile, "export function total(a, b) { return a + b; }\n", "utf8");
+    const auditSuspect = JSON.parse(runNode(CLI_JS, ["memory", "audit", "--target", dir, "--update", "--json"]).stdout);
+    assert.equal(auditSuspect.suspect.length, 1);
+    assert.equal(auditSuspect.suspect[0].topic, "billing-rule");
+    assert.ok(auditSuspect.suspect[0].issues.some((i) => i.reason === "symbol-missing"));
+
+    const ctxText = runNode(CLI_JS, ["context", "--target", dir]).stdout;
+    assert.ok(ctxText.includes("MEMORY-SUSPECT"));
+
+    // 按路径精准召回：只命中 billing-rule，绝不命中 auth-rule
+    const recallJson = JSON.parse(
+      runNode(CLI_JS, ["memory", "recall", "--target", dir, "--files", "src/billing/calc.mjs", "--json"]).stdout,
+    );
+    assert.equal(recallJson.count, 1);
+    assert.equal(recallJson.matched[0].topic, "billing-rule");
+
+    // 复核确认并更新锚点到新函数名 total 恢复 active，淘汰 auth-rule 但保留文件防止断链
+    assert.equal(
+      runNode(CLI_JS, ["memory", "confirm", "--target", dir, "--topic", "billing-rule", "--anchors", "src/billing/calc.mjs#total"])
+        .status,
+      0,
+    );
+    assert.equal(
+      runNode(CLI_JS, ["memory", "retire", "--target", dir, "--topic", "auth-rule", "--reason", "已迁移至 SSO"]).status,
+      0,
+    );
+    const auditAfter = JSON.parse(runNode(CLI_JS, ["memory", "audit", "--target", dir, "--json"]).stdout);
+    assert.equal(auditAfter.suspect.length, 0);
+    const chk = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
+    assert.equal(chk.ok, true, JSON.stringify(chk.errors));
+  });
+
+  // T23 个人大脑继承、跨项目雷达、跨仓联调与 local-only 分层
+  test("T23 个人大脑继承、跨项目雷达、跨仓联调与 local-only 分层", () => {
+    const fakeHome = path.join(tmpRoot, "t23-home");
+    assert.equal(runNode(CLI_JS, ["profile", "init", "--home", fakeHome, "--language", "zh-CN"]).status, 0);
+    assert.equal(
+      runNode(CLI_JS, [
+        "profile",
+        "set",
+        "--home",
+        fakeHome,
+        "--add-pref",
+        "统一使用 ESM 零依赖脚本",
+        "--add-redline",
+        "禁止绕过认证检查",
+      ]).status,
+      0,
+    );
+
+    const apiDir = path.join(tmpRoot, "t23-api");
+    const webDir = path.join(tmpRoot, "t23-web");
+    assert.equal(runNode(INIT_JS, ["--target", apiDir, "--project-id", "api-svc"]).status, 0);
+    assert.equal(
+      runNode(CLI_JS, ["task", "start", "--target", apiDir, "--id", "API-007", "--goal", "提供分页查询接口"]).status,
+      0,
+    );
+
+    assert.equal(runNode(INIT_JS, ["--target", webDir, "--project-id", "web-app"]).status, 0);
+    const webWsPath = path.join(webDir, ".awp", "workspace.json");
+    const webWs = JSON.parse(fs.readFileSync(webWsPath, "utf8"));
+    webWs.links = [{ id: "api-svc", path: "../t23-api", role: "backend" }];
+    fs.writeFileSync(webWsPath, `${JSON.stringify(webWs, null, 2)}\n`, "utf8");
+
+    assert.equal(runNode(CLI_JS, ["radar", "register", "--target", apiDir, "--home", fakeHome]).status, 0);
+    assert.equal(runNode(CLI_JS, ["radar", "register", "--target", webDir, "--home", fakeHome]).status, 0);
+
+    const radarJson = JSON.parse(runNode(CLI_JS, ["radar", "list", "--home", fakeHome, "--json"]).stdout);
+    assert.equal(radarJson.total, 2);
+    const apiEntry = radarJson.workspaces.find((w) => w.projectId === "api-svc");
+    assert.ok(apiEntry && apiEntry.taskId === "API-007");
+
+    const webCtxJson = JSON.parse(
+      runNode(CLI_JS, ["context", "--target", webDir, "--home", fakeHome, "--with-links", "--json"]).stdout,
+    );
+    assert.ok(webCtxJson.userProfile.preferences.includes("统一使用 ESM 零依赖脚本"));
+    assert.ok(webCtxJson.userProfile.redlines.includes("禁止绕过认证检查"));
+    assert.equal(webCtxJson.linkedWorkspaces.length, 1);
+    assert.equal(webCtxJson.linkedWorkspaces[0].taskId, "API-007");
+
+    // 团队/个人状态分层：--local-state 写入 .git/info/exclude，排除瞬态文件但保留 PROJECT.md
+    const gitCheck = spawnSync("git", ["--version"], { encoding: "utf8" });
+    if (!gitCheck.error && gitCheck.status === 0) {
+      const teamDir = path.join(tmpRoot, "t23-local-state");
+      fs.mkdirSync(teamDir, { recursive: true });
+      assert.equal(spawnSync("git", ["init"], { cwd: teamDir, encoding: "utf8" }).status, 0);
+      const initLocal = JSON.parse(runNode(INIT_JS, ["--target", teamDir, "--local-state", "--json"]).stdout);
+      assert.equal(initLocal.localState, "local-only");
+      assert.equal(initLocal.localExcludeApplied, true);
+
+      assert.equal(
+        runNode(CLI_JS, ["task", "start", "--target", teamDir, "--id", "TEAM-1", "--goal", "测试本地状态排除"]).status,
+        0,
+      );
+      const statusOut = spawnSync("git", ["status", "--short", "-uall"], { cwd: teamDir, encoding: "utf8" }).stdout;
+      assert.equal(statusOut.includes(".awp/state.json"), false);
+      assert.equal(statusOut.includes(".awp/HANDOFF.md"), false);
+      assert.ok(statusOut.includes(".awp/PROJECT.md"));
+
+      const chkTeam = JSON.parse(runNode(CHECK_JS, ["--target", teamDir, "--json"]).stdout);
+      assert.equal(chkTeam.ok, true, JSON.stringify(chkTeam.errors));
+    }
+  });
+
   let passed = 0;
   try {
     for (const t of tests) {

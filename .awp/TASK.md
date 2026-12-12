@@ -1,16 +1,16 @@
 # 当前任务
 
-- ID：TASK-020
+- ID：TASK-021
 - 状态：已完成
-- 目标与范围：执行 AWP 下一代演进计划 Phase 2（`v0.6.0`）：抗强杀事件内核（`state.json` + `journal.jsonl`）、死胡同账本（`dead-ends.jsonl`）、零信任证据签发与 stale 自动检测（`verify.mjs`）、异构降维白名单校验与连续失败自动熔断升维。
+- 目标与范围：执行 AWP 下一代演进计划 Phase 3（`v0.7.0`）：代码锚定记忆自动代谢（`memory.mjs`）、个人大脑与跨项目雷达（`profile.mjs`）、跨仓联邦（`workspace.json` `links`）与团队/个人状态分层（`localState: "local-only"`）。
 - 执行清单：
-  - [x] 新增 `schemas/state.schema.json` 并在 `_shared.mjs` 增加代码指纹（`computeCodeTreeHash`/`getChangedCodeFiles`）与 JSONL 工具
-  - [x] 新建 `state.mjs`（`awp task` 与 `awp deadend` 及 `TASK.md`/`HANDOFF.md` 渲染）
-  - [x] 新建 `verify.mjs`（`awp verify` 真实命令证据签发、白名单越界检测、连续失败熔断、`lock`/`resolve`）
-  - [x] 升级 `context.mjs`、`check.mjs`、`archive.mjs`、`cli.mjs` 与 `package.json`（`v0.6.0`）
+  - [x] 扩展 `workspace.schema.json`、`_shared.mjs`、`check.mjs` 与 `init.mjs`（`--local-state` 与 `.git/info/exclude` 排除）
+  - [x] 新建 `memory.mjs`（`awp memory save|audit|confirm|retire|recall` 与代码锚定代谢）
+  - [x] 新建 `profile.mjs`（`awp profile` 与 `awp radar`）
+  - [x] 升级 `context.mjs`、`cli.mjs` 与 `package.json`（`v0.7.0`）
   - [x] 同步 `SKILL.md`、`WORKFLOWS.md`、`QUICK_START.md`、`CHANGELOG.md`、`.awp/PLAN.md`
-  - [x] 在 `tests/run-all.mjs` 新增 `T18`~`T21`，跑通 `npm test`（21/21）、`check.mjs`、`install --force`、`doctor` 并推送到 `origin main`
+  - [x] 在 `tests/run-all.mjs` 新增 `T22`~`T23`，跑通 `npm test`（23/23）、`check.mjs`、`install --force`、`doctor` 并推送到 `origin main`
 - 验收条件及验证方式：
-  1. `npm test` 全量 `21/21` 通过（含 `T18` 事件内核、`T19` 死胡同置顶、`T20` 证据 `stale` 与 `human-locked` 保护、`T21` 白名单越界与连续失败熔断）。
+  1. `npm test` 全量 `23/23` 通过（含 `T22` 记忆锚点变 `suspect` 与按路径召回、`T23` 个人大脑/雷达/跨仓只读拉取与 `local-only` 排除）。
   2. `node .agents/skills/awp/scripts/check.mjs --target .` 0 错误 0 警告。
-  3. `node .agents/skills/awp/scripts/cli.mjs install --force` 与 `doctor` 全部 `in-sync`（`v0.6.0`），改动提交并推送至 `origin main`。
+  3. `node .agents/skills/awp/scripts/cli.mjs install --force` 与 `doctor` 全部 `in-sync`（`v0.7.0`），改动提交并推送至 `origin main`。

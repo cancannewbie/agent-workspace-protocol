@@ -29,6 +29,25 @@
         "type": "string"
       },
       "description": "Optional irreversible operation patterns requiring explicit user confirmation."
+    },
+    "localState": {
+      "type": "string",
+      "enum": ["tracked", "local-only"],
+      "default": "tracked",
+      "description": "Whether transient AWP state/handoff files are git-tracked or excluded locally via .git/info/exclude."
+    },
+    "links": {
+      "type": "array",
+      "description": "Optional related repositories for cross-repo federated context.",
+      "items": {
+        "type": "object",
+        "required": ["id", "path"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "path": { "type": "string", "minLength": 1 },
+          "role": { "type": "string" }
+        }
+      }
     }
   }
 }

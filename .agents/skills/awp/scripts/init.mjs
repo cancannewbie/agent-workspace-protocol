@@ -12,6 +12,7 @@ import {
   PROTOCOL_NAME,
   PROTOCOL_VERSION,
   PROJECT_ID_RE,
+  ensureGitLocalStateExclude,
   hasAgentsPointerHints,
   hasAwpEntryHints,
   hasClaudePointerHints,
@@ -92,6 +93,12 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
       return {
         ok: false,
         reason: `workspace.json safetyGates 必须为字符串数组，已进入只读排查。`,
+      };
+    }
+    if (parsed.localState !== undefined && parsed.localState !== "tracked" && parsed.localState !== "local-only") {
+      return {
+        ok: false,
+        reason: `workspace.json localState 必须为 "tracked" 或 "local-only"，已进入只读排查。`,
       };
     }
     return { ok: true, skipAwpBranch: false, hasExistingWorkspace: true };
@@ -289,13 +296,30 @@ function main() {
     const awpDir = path.join(targetRoot, ".awp");
     if (ensureDirSafe(awpDir, ".awp", report)) {
       // 1. 先创建 workspace.json 确立归属
+      const wsPath = path.join(awpDir, "workspace.json");
       const wsTemplate = JSON.parse(
         fs.readFileSync(path.join(TEMPLATE_ROOT, ".awp", "workspace.json"), "utf8"),
       );
       wsTemplate.projectId = projectId;
       wsTemplate.autopilot = !opts["no-autopilot"];
+      if (opts["local-state"]) {
+        wsTemplate.localState = "local-only";
+      }
       const wsText = `${JSON.stringify(wsTemplate, null, 2)}\n`;
-      ensureFileFromBuffer(path.join(awpDir, "workspace.json"), ".awp/workspace.json", Buffer.from(wsText, "utf8"), report);
+      const wsStatus = ensureFileFromBuffer(wsPath, ".awp/workspace.json", Buffer.from(wsText, "utf8"), report);
+      const currentWs = JSON.parse(readFileBufferChecked(wsPath).text);
+      if (wsStatus === "kept" && opts["local-state"] && currentWs.localState !== "local-only") {
+        currentWs.localState = "local-only";
+        writeUtf8NoBom(wsPath, `${JSON.stringify(currentWs, null, 2)}\n`);
+        const keptIdx = report.kept.lastIndexOf(".awp/workspace.json");
+        if (keptIdx !== -1) report.kept.splice(keptIdx, 1);
+        report.updated.push(".awp/workspace.json");
+      }
+      if (currentWs.localState === "local-only" || opts["local-state"]) {
+        const exRes = ensureGitLocalStateExclude(targetRoot);
+        report.localState = "local-only";
+        report.localExcludeApplied = exRes.applied;
+      }
 
       // 2. 其余核心文件
       for (const name of ["PROJECT.md", "PLAN.md", "TASK.md", "HANDOFF.md"]) {

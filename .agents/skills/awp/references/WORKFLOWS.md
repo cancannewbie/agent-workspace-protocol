@@ -92,6 +92,10 @@
      - `awp task start|plan|step|complete` 维护结构化 `.awp/state.json` 与只追加 `.awp/journal.jsonl` 并自动渲染 `TASK.md` / `HANDOFF.md`；
      - `awp deadend add --approach ... --reason ...` 沉淀已否决路径到 `.awp/dead-ends.jsonl`，冷启动 `awp context` 时置顶提醒禁止重踩；
      - `awp verify --cmd ... --step S1` 真实执行命令并绑定工作树指纹签发 `attested` 证据（代码变动自动标 `stale`），若修改超出 `filesWhitelist` 或连续失败超限自动触发 `escalation` 熔断挂起（`awp verify resolve` 解卡；`awp verify lock` 人工锁定禁止模型覆盖）。
+   - **代码锚定记忆代谢、个人大脑与跨仓联邦（`v0.7.0`）**：
+     - `awp memory save|audit|confirm|retire|recall` 让记忆绑定代码文件/符号锚点与路径 glob 触发器，锚点代码被删改时自动标 `suspect`，触碰相关文件路径时精准按需召回；
+     - `awp profile init|show|set` 与 `awp radar [register|list|prune]` 维护跨项目复用的个人偏好/全局红线及本机多项目进度雷达；
+     - `workspace.json` 支持 `links` 关联多仓库（`awp context --with-links` 只读联调摘要）与 `--local-state`（将瞬态状态排除到 `.git/info/exclude`，不污染团队仓库）。
    - **同步到各客户端**：`awp skill sync [名称]`（按 SHA-256 仅更新有变化的副本）或 `install <名称|路径>|--all --force`。
 3. **搜索、包装与规范体检**：
    - `search <关键词>` 跨项目、已绑定源与全局目录模糊查找；

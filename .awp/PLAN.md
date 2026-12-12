@@ -15,6 +15,6 @@
 13. 新增不依赖 Node.js 的跨平台一键初始化脚本（`init.sh` / `init.ps1` / `remote-init.sh` / `remote-init.ps1`），优化 `README.md` 顶部普适一键入口并纳入 CI 验证，发布 `v0.4.1`。
 14. **AWP 下一代演进路线（`v0.5.0` → `v1.0.0`）**：
     - Phase 1（`v0.5.0`，已完成）：多客户端薄指针自动投影（`--adapters` / `awp adapt`）、`.zip` 技能直装项目内、隐形 Git 时间胶囊（`awp checkpoint`）与安全闸门；
-    - Phase 2（`v0.6.0`，当前阶段）：抗强杀事件内核（`state.json` + `journal.jsonl`）、死胡同账本（`dead-ends.jsonl`）、零信任证据签发与异构模型熔断升维；
-    - Phase 3（`v0.7.0`）：代码锚定记忆自动代谢、个人大脑（`~/.awp/`）、跨仓联邦与团队/个人状态分层；
+    - Phase 2（`v0.6.0`，已完成）：抗强杀事件内核（`state.json` + `journal.jsonl`）、死胡同账本（`dead-ends.jsonl`）、零信任证据签发与异构模型熔断升维；
+    - Phase 3（`v0.7.0`，当前阶段）：代码锚定记忆自动代谢、个人大脑（`~/.awp/`）、跨仓联邦与团队/个人状态分层；
     - Phase 4（`v1.0.0`）：单文件零依赖 MCP Server 与客户端生命周期 Hooks 自动接管，发布 `v1.0.0`。
