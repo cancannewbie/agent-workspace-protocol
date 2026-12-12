@@ -1062,6 +1062,230 @@ async function main() {
     assert.equal(pruneJson.deleted.length, 1);
   });
 
+  // T18 事件日志抗强杀与自动渲染 TASK/HANDOFF
+  test("T18 事件日志抗强杀与自动渲染 TASK/HANDOFF", () => {
+    const dir = path.join(tmpRoot, "t18-state");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+
+    const startRes = runNode(CLI_JS, [
+      "task",
+      "start",
+      "--target",
+      dir,
+      "--id",
+      "BIZ-101",
+      "--goal",
+      "实现订单金额汇总模块",
+      "--steps",
+      "解析 CSV 行|实现汇总统计",
+      "--acceptance",
+      "node test.mjs 退出码为 0",
+      "--agent",
+      "codex",
+      "--json",
+    ]);
+    assert.equal(startRes.status, 0, startRes.stderr || startRes.stdout);
+    const startJson = JSON.parse(startRes.stdout);
+    assert.equal(startJson.state.taskId, "BIZ-101");
+    assert.equal(startJson.state.steps.length, 2);
+
+    const stepRes = runNode(CLI_JS, [
+      "task",
+      "step",
+      "--target",
+      dir,
+      "--id",
+      "S1",
+      "--status",
+      "done",
+      "--note",
+      "已完成 CSV 解析",
+      "--json",
+    ]);
+    assert.equal(stepRes.status, 0, stepRes.stderr || stepRes.stdout);
+
+    const taskTxt = fs.readFileSync(path.join(dir, ".awp", "TASK.md"), "utf8");
+    const handoffTxt = fs.readFileSync(path.join(dir, ".awp", "HANDOFF.md"), "utf8");
+    assert.ok(taskTxt.includes("- [x] `S1` 解析 CSV 行"));
+    assert.ok(taskTxt.includes("- [ ] `S2` 实现汇总统计"));
+    assert.ok(handoffTxt.includes("- 任务 ID：BIZ-101"));
+    assert.ok(handoffTxt.includes("已完成 1/2 项清单"));
+
+    const chk1 = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
+    assert.equal(chk1.ok, true, JSON.stringify(chk1.errors));
+    assert.equal(chk1.errors.length, 0);
+
+    const compRes = runNode(CLI_JS, ["task", "complete", "--target", dir, "--json"]);
+    assert.equal(compRes.status, 0, compRes.stderr || compRes.stdout);
+    assert.equal(JSON.parse(compRes.stdout).state.status, "已完成");
+
+    const journalLines = fs
+      .readFileSync(path.join(dir, ".awp", "journal.jsonl"), "utf8")
+      .trim()
+      .split(/\r?\n/);
+    assert.equal(journalLines.length, 3);
+
+    const archRes = runNode(ARCHIVE_JS, ["--target", dir, "--reset", "--json"]);
+    assert.equal(archRes.status, 0, archRes.stderr || archRes.stdout);
+    assert.ok(fs.existsSync(path.join(dir, ".awp", "archive", "BIZ-101", "state.json")));
+    assert.ok(fs.existsSync(path.join(dir, ".awp", "archive", "BIZ-101", "journal.jsonl")));
+    assert.equal(fs.existsSync(path.join(dir, ".awp", "state.json")), false);
+  });
+
+  // T19 死胡同账本（Dead-End Ledger）冷启动置顶
+  test("T19 死胡同账本（Dead-End Ledger）冷启动置顶", () => {
+    const dir = path.join(tmpRoot, "t19-deadend");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+    assert.equal(
+      runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "DE-001", "--goal", "避免重踩 Windows 文件锁死胡同"]).status,
+      0,
+    );
+
+    const deRes = runNode(CLI_JS, [
+      "deadend",
+      "add",
+      "--target",
+      dir,
+      "--approach",
+      "直接 fs.renameSync 覆盖目标",
+      "--reason",
+      "Windows 杀毒软件扫描期间会抛出 EPERM",
+      "--files",
+      "src/io.mjs",
+      "--avoid",
+      "禁止使用 renameSync 直接覆盖，必须保留 linkSync + tmp 方案",
+      "--json",
+    ]);
+    assert.equal(deRes.status, 0, deRes.stderr || deRes.stdout);
+
+    const ctxJson = JSON.parse(runNode(CLI_JS, ["context", "--target", dir, "--json"]).stdout);
+    assert.equal(ctxJson.deadEnds.length, 1);
+    assert.ok(ctxJson.deadEnds[0].avoidRule.includes("linkSync"));
+
+    const ctxText = runNode(CLI_JS, ["context", "--target", dir]).stdout;
+    assert.ok(ctxText.includes("DEAD-ENDS"));
+    assert.ok(ctxText.includes("EPERM"));
+
+    const chk = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
+    assert.equal(chk.ok, true, JSON.stringify(chk.errors));
+  });
+
+  // T20 零信任证据签发、代码变动自动 Stale 与 Human-Lock 防覆盖
+  test("T20 零信任证据签发、代码变动自动 Stale 与 Human-Lock 防覆盖", () => {
+    const dir = path.join(tmpRoot, "t20-verify");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    const codeFile = path.join(dir, "src", "ok.mjs");
+    fs.writeFileSync(codeFile, "export const val = 1;\n", "utf8");
+
+    assert.equal(
+      runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "VER-001", "--goal", "验证零信任证据链"]).status,
+      0,
+    );
+
+    const vRes = runNode(CLI_JS, [
+      "verify",
+      "--target",
+      dir,
+      "--step",
+      "S1",
+      "--auto-done",
+      "--cmd",
+      "node -e \"console.log('VERIFIED_OK')\"",
+      "--json",
+    ]);
+    assert.equal(vRes.status, 0, vRes.stderr || vRes.stdout);
+    const vJson = JSON.parse(vRes.stdout);
+    assert.equal(vJson.verification.trust, "attested");
+    assert.equal(vJson.state.steps[0].status, "done");
+
+    // 仅写 .awp/ 内部记录（如 deadend add）不能让业务代码证据误报 stale
+    assert.equal(
+      runNode(CLI_JS, ["deadend", "add", "--target", dir, "--approach", "A", "--reason", "B"]).status,
+      0,
+    );
+    const ctxFresh = JSON.parse(runNode(CLI_JS, ["context", "--target", dir, "--json"]).stdout);
+    assert.equal(ctxFresh.staleVerifications.length, 0);
+
+    // 改动业务代码 1 字节后，原证据自动降级为 stale
+    fs.writeFileSync(codeFile, "export const val = 2;\n", "utf8");
+    const ctxStale = JSON.parse(runNode(CLI_JS, ["context", "--target", dir, "--json"]).stdout);
+    assert.equal(ctxStale.staleVerifications.length, 1);
+    assert.equal(ctxStale.staleVerifications[0].effectiveTrust, "stale");
+    const ctxStaleText = runNode(CLI_JS, ["context", "--target", dir]).stdout;
+    assert.ok(ctxStaleText.includes("STALE"));
+
+    // human-locked 保护：锁定后模型无法调用 task step 篡改
+    const lockRes = runNode(CLI_JS, ["verify", "lock", "--target", dir, "--step", "S1", "--note", "人工拍板", "--json"]);
+    assert.equal(lockRes.status, 0, lockRes.stderr || lockRes.stdout);
+    const tamperRes = runNode(CLI_JS, ["task", "step", "--target", dir, "--id", "S1", "--status", "pending"]);
+    assert.notEqual(tamperRes.status, 0);
+  });
+
+  // T21 异构模型降维白名单校验与连续失败自动熔断升维
+  test("T21 异构模型降维白名单校验与连续失败自动熔断升维", () => {
+    const dir = path.join(tmpRoot, "t21-escalation");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+
+    const gitCheck = spawnSync("git", ["--version"], { encoding: "utf8" });
+    if (!gitCheck.error && gitCheck.status === 0) {
+      assert.equal(spawnSync("git", ["init"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.email", "awp@example.com"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.name", "AWP Test"], { cwd: dir, encoding: "utf8" }).status, 0);
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src", "allowed.js"), "export const a = 1;\n", "utf8");
+      assert.equal(spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["commit", "-m", "init"], { cwd: dir, encoding: "utf8" }).status, 0);
+    }
+
+    assert.equal(
+      runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "ESC-001", "--goal", "测试熔断升维"]).status,
+      0,
+    );
+    const planPayload = JSON.stringify([
+      {
+        id: "S1",
+        title: "仅允许修改 src/allowed.js",
+        tier: "mechanical",
+        filesWhitelist: ["src/allowed.js"],
+        maxRetries: 2,
+      },
+    ]);
+    const planRes = runNode(CLI_JS, ["task", "plan", "--target", dir, "--steps-json", planPayload, "--json"]);
+    assert.equal(planRes.status, 0, planRes.stderr || planRes.stdout);
+
+    // 连续 2 次命令失败触发 max-retries-exceeded 熔断（第 1 次 exit=1，第 2 次 exit=2）
+    const fail1 = runNode(CLI_JS, ["verify", "--target", dir, "--step", "S1", "--cmd", "node -e \"process.exit(1)\"", "--json"]);
+    assert.equal(fail1.status, 1);
+    assert.equal(JSON.parse(fail1.stdout).escalated, false);
+
+    const fail2 = runNode(CLI_JS, ["verify", "--target", dir, "--step", "S1", "--cmd", "node -e \"process.exit(1)\"", "--json"]);
+    assert.equal(fail2.status, 2);
+    const fail2Json = JSON.parse(fail2.stdout);
+    assert.equal(fail2Json.escalated, true);
+    assert.equal(fail2Json.state.escalation.reason, "max-retries-exceeded");
+    assert.equal(fail2Json.state.status, "阻塞");
+
+    const escCtx = runNode(CLI_JS, ["context", "--target", dir]).stdout;
+    assert.ok(escCtx.includes("ESCALATION"));
+
+    // 解卡恢复进行中
+    const resResolve = runNode(CLI_JS, ["verify", "resolve", "--target", dir, "--note", "已修复参数", "--json"]);
+    assert.equal(resResolve.status, 0, resResolve.stderr || resResolve.stdout);
+    assert.equal(JSON.parse(resResolve.stdout).state.status, "进行中");
+
+    // 越界改动白名单外文件，即便验证命令返回 0 也直接触发 whitelist-violation 熔断
+    if (!gitCheck.error && gitCheck.status === 0) {
+      fs.writeFileSync(path.join(dir, "src", "forbidden.js"), "export const bad = true;\n", "utf8");
+      const wlRes = runNode(CLI_JS, ["verify", "--target", dir, "--step", "S1", "--cmd", "node -e \"process.exit(0)\"", "--json"]);
+      assert.equal(wlRes.status, 2);
+      const wlJson = JSON.parse(wlRes.stdout);
+      assert.equal(wlJson.escalated, true);
+      assert.equal(wlJson.reason, "whitelist-violation");
+      assert.ok(wlJson.violationFiles.includes("src/forbidden.js"));
+    }
+  });
+
   let passed = 0;
   try {
     for (const t of tests) {

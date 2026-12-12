@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AWP state.json",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "taskId",
+    "status",
+    "goal",
+    "steps",
+    "verifications",
+    "updatedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "taskId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": ["进行中", "阻塞", "待验收", "已完成", "无"]
+    },
+    "goal": {
+      "type": "string"
+    },
+    "acceptance": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "baseCommit": {
+      "type": ["string", "null"]
+    },
+    "tier": {
+      "type": "string",
+      "enum": ["high", "standard", "mechanical"]
+    },
+    "ownerAgent": {
+      "type": ["string", "null"]
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "status": { "type": "string", "enum": ["pending", "in_progress", "done", "blocked"] },
+          "tier": { "type": "string", "enum": ["high", "standard", "mechanical"] },
+          "filesWhitelist": { "type": "array", "items": { "type": "string" } },
+          "verifyCmd": { "type": ["string", "null"] },
+          "maxRetries": { "type": "integer", "minimum": 1 },
+          "failCount": { "type": "integer", "minimum": 0 },
+          "trust": { "type": "string", "enum": ["claimed", "attested", "human-locked"] },
+          "note": { "type": ["string", "null"] },
+          "ownerAgent": { "type": ["string", "null"] },
+          "updatedAt": { "type": "string" }
+        }
+      }
+    },
+    "verifications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "cmd", "exitCode", "stdoutHash", "treeHash", "trust", "verifiedAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "stepId": { "type": ["string", "null"] },
+          "cmd": { "type": "string" },
+          "exitCode": { "type": "integer" },
+          "stdoutHash": { "type": "string" },
+          "stdoutPreview": { "type": "string" },
+          "treeHash": { "type": "string" },
+          "trust": { "type": "string", "enum": ["attested", "failed", "human-locked"] },
+          "agent": { "type": ["string", "null"] },
+          "verifiedAt": { "type": "string" }
+        }
+      }
+    },
+    "escalation": {
+      "type": ["object", "null"],
+      "properties": {
+        "required": { "type": "boolean" },
+        "reason": { "type": ["string", "null"] },
+        "stepId": { "type": ["string", "null"] },
+        "triggeredAt": { "type": ["string", "null"] },
+        "resolvedAt": { "type": ["string", "null"] },
+        "resolutionNote": { "type": ["string", "null"] },
+        "evidence": { "type": ["object", "null"] }
+      }
+    },
+    "updatedAt": {
+      "type": "string"
+    }
+  }
+}

@@ -88,6 +88,10 @@
    - **当前会话加载**：`awp skill load <名称|本地路径>`，按“直接路径 > `--source` > 项目 `.agents/skills/` > 已绑定本地源 > 全局客户端”优先级输出 `SKILL.md` 正文与附带资源；如遇到无 `SKILL.md` 的裸目录会以退出码 `2` 引导先 `wrap`；如有多源同名冲突会提醒 `shadowed` 并支持 `--source` 消歧；未命中时返回模糊候选。
    - **引入业务项目（含 `.zip` 压缩包）**：`awp skill add <名称|本地路径|压缩包.zip> --target <项目根>`，无损排他复制到项目 `.agents/skills/<name>/`（内置 Zip Slip 路径穿越校验，且不会因全局目录已有同名而跳过项目内安装）；
    - **隐形 Git 时间胶囊**：高风险改动或切换智能体前运行 `awp checkpoint create --target <项目根> --label <说明>` 在 `refs/awp/checkpoints/` 创建不污染 `git log` 与 `stash` 的隐形快照；出错时运行 `awp checkpoint restore` 1 秒无损回滚（回滚前自动备份当前现场）。
+   - **抗强杀事件内核、死胡同账本与零信任熔断（`v0.6.0`）**：
+     - `awp task start|plan|step|complete` 维护结构化 `.awp/state.json` 与只追加 `.awp/journal.jsonl` 并自动渲染 `TASK.md` / `HANDOFF.md`；
+     - `awp deadend add --approach ... --reason ...` 沉淀已否决路径到 `.awp/dead-ends.jsonl`，冷启动 `awp context` 时置顶提醒禁止重踩；
+     - `awp verify --cmd ... --step S1` 真实执行命令并绑定工作树指纹签发 `attested` 证据（代码变动自动标 `stale`），若修改超出 `filesWhitelist` 或连续失败超限自动触发 `escalation` 熔断挂起（`awp verify resolve` 解卡；`awp verify lock` 人工锁定禁止模型覆盖）。
    - **同步到各客户端**：`awp skill sync [名称]`（按 SHA-256 仅更新有变化的副本）或 `install <名称|路径>|--all --force`。
 3. **搜索、包装与规范体检**：
    - `search <关键词>` 跨项目、已绑定源与全局目录模糊查找；

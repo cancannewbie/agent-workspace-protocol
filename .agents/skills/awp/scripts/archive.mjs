@@ -104,10 +104,22 @@ function main() {
   writeFileExclusive(path.join(archiveDir, "TASK.md"), archivedTask);
   writeFileExclusive(path.join(archiveDir, "HANDOFF.md"), archivedHandoff);
 
+  for (const extraName of ["state.json", "journal.jsonl", "dead-ends.jsonl"]) {
+    const srcExtra = path.join(awpDir, extraName);
+    const statExtra = lstatSafe(srcExtra);
+    if (statExtra && !statExtra.isSymbolicLink() && statExtra.isFile()) {
+      writeFileExclusive(path.join(archiveDir, extraName), fs.readFileSync(srcExtra));
+    }
+  }
+
   let resetDone = false;
   if (opts.reset) {
     writeUtf8NoBom(taskPath, fs.readFileSync(path.join(TEMPLATE_AWP_DIR, "TASK.md"), "utf8"));
     writeUtf8NoBom(handoffPath, fs.readFileSync(path.join(TEMPLATE_AWP_DIR, "HANDOFF.md"), "utf8"));
+    const activeState = path.join(awpDir, "state.json");
+    if (fs.existsSync(activeState)) {
+      fs.unlinkSync(activeState);
+    }
     resetDone = true;
   }
 

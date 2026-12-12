@@ -71,6 +71,10 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 
 ### 无感自动托管与冷启动上下文
 
+- **抗强杀事件内核、死胡同账本与零信任证据（`v0.6.0`）**：
+  - `awp task start|plan|step|complete`：结构化事件日志（`.awp/state.json` + `.awp/journal.jsonl`）自动渲染 `TASK.md` 与 `HANDOFF.md`，中断不丢失现场；
+  - `awp deadend add|list`：记录已否决路径（`.awp/dead-ends.jsonl`），切换智能体冷启动时置顶高亮，避免重踩死胡同；
+  - `awp verify --cmd ... --step S1`：真实跑命令签发带代码树指纹的 `attested` 证据（改代码自动变 `stale`），并支持文件白名单越界检测与连续失败自动熔断升维（`awp verify lock|resolve`）。
 - **多客户端薄指针适配与隐形快照（`v0.5.0`）**：
   - `awp init --adapters all`（或独立运行 `awp adapt --target .`）：基于唯一规则源 `AGENTS.md` 一键生成 `CLAUDE.md`、`.cursor/rules/awp.mdc` 与 `.github/copilot-instructions.md` 薄指针；`auto` 模式下检测到 `.cursor/` 或 `.github/` 目录也会自动补齐；
   - `awp skill add ./my-skill.zip --target .`：直接从 `.zip` 压缩包把技能安装进项目 `.agents/skills/<name>/`（内置路径穿越安全校验）；

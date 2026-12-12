@@ -8,6 +8,7 @@ import {
   parseTaskAndHandoff,
   readFileBufferChecked,
 } from "./_shared.mjs";
+import { computeEffectiveVerifications, loadDeadEnds, loadState } from "./state.mjs";
 
 function readOptionalText(filePath) {
   const stat = lstatSafe(filePath);
@@ -100,6 +101,34 @@ function main() {
   const memoryBodyFilesCount = countMemoryBodyFiles(path.join(targetRoot, ".awp", "memory"));
   const git = inspectGitWorktree(targetRoot);
 
+  let stateObj = null;
+  try {
+    stateObj = loadState(targetRoot);
+  } catch {
+    stateObj = null;
+  }
+  const activeTaskId = stateObj?.taskId || (parsedIds.taskId && parsedIds.taskId !== "无" ? parsedIds.taskId : null);
+  let deadEnds = [];
+  try {
+    deadEnds = loadDeadEnds(targetRoot, { taskId: activeTaskId });
+  } catch {
+    deadEnds = [];
+  }
+  const effectiveVer = stateObj ? computeEffectiveVerifications(targetRoot, stateObj) : null;
+  const staleVerifications = effectiveVer ? effectiveVer.stale : [];
+  const escalation = stateObj?.escalation?.required ? stateObj.escalation : null;
+  const stateSummary = stateObj
+    ? {
+        taskId: stateObj.taskId,
+        status: stateObj.status,
+        tier: stateObj.tier || "standard",
+        totalSteps: (stateObj.steps || []).length,
+        doneSteps: (stateObj.steps || []).filter((s) => s.status === "done").length,
+        verificationsCount: (stateObj.verifications || []).length,
+        staleCount: staleVerifications.length,
+      }
+    : null;
+
   const payload = {
     ok: true,
     target: targetRoot,
@@ -115,6 +144,10 @@ function main() {
     memoryIndex: indexFile.text,
     memoryBodyFilesCount,
     memoryBodiesLoaded: false,
+    deadEnds,
+    escalation,
+    staleVerifications,
+    stateSummary,
     git,
   };
 
@@ -124,6 +157,23 @@ function main() {
   }
 
   console.log(`AWP Context (${payload.projectId || "未知"})`);
+  if (escalation) {
+    console.log(
+      `[ESCALATION 熔断挂起 · 需高阶智能体介入] reason=${escalation.reason}, step=${escalation.stepId || "无"} -> 排查后运行 awp verify resolve`,
+    );
+  }
+  if (deadEnds.length > 0) {
+    console.log(`[DEAD-ENDS 已否决路径 · 禁止重踩] (共 ${deadEnds.length} 条):`);
+    for (const de of deadEnds) {
+      console.log(`  * [${de.id}] 方案="${de.approach}" => 失败原因: ${de.reason} | ${de.avoidRule}`);
+    }
+  }
+  if (staleVerifications.length > 0) {
+    console.log(`[STALE 证据已失效 · 代码已变更需重验] (${staleVerifications.length} 条):`);
+    for (const sv of staleVerifications) {
+      console.log(`  * ${sv.stepId || "任务"}: \`${sv.cmd}\` (原 tree=${String(sv.treeHash || "").slice(0, 8)} 已过期)`);
+    }
+  }
   console.log(
     `- autopilot: ${autopilotEnabled ? "on" : "off"}${payload.autopilotExplicit ? "" : " (default)"}, task: ${payload.taskId || "未知"} (${payload.taskState || "未知"}), handoff: ${payload.handoffId || "未知"}`,
   );

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0] - 2026-12-12
+
+### Added
+
+- **抗强杀事件内核与视图渲染**：
+  - 新增 [.agents/skills/awp/scripts/state.mjs](.agents/skills/awp/scripts/state.mjs) 与 [schemas/state.schema.json](schemas/state.schema.json)，通过 `awp task <start|plan|step|complete|status|render>` 维护 `.awp/state.json` 与只追加事务日志 `.awp/journal.jsonl`，自动确定性渲染 `TASK.md` 与精简 5 要素 `HANDOFF.md`；[archive.mjs](.agents/skills/awp/scripts/archive.mjs) 与 [check.mjs](.agents/skills/awp/scripts/check.mjs) 同步支持快照归档与一致性校验。
+- **负向记忆 / 死胡同账本（Dead-End Ledger）**：
+  - 新增 `awp deadend <add|list>` 将已否决方案与客观报错原因落盘至 `.awp/dead-ends.jsonl`，并在 [context.mjs](.agents/skills/awp/scripts/context.mjs) 冷启动时置顶高亮，防止接力智能体重踩前任死胡同。
+- **零信任证据签发与异构熔断升维**：
+  - 新增 [.agents/skills/awp/scripts/verify.mjs](.agents/skills/awp/scripts/verify.mjs)（`awp verify [run|lock|resolve]`）及 [_shared.mjs](.agents/skills/awp/scripts/_shared.mjs) 代码树指纹 `computeCodeTreeHash`，绑定命令 `exitCode + stdoutHash + treeHash` 签发 `attested` 证据，代码变更自动降级为 `stale`；支持 `human-locked` 防覆盖、微任务 `filesWhitelist` 越界检测及连续失败自动触发 `escalation` 熔断挂起。
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

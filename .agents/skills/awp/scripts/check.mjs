@@ -13,6 +13,7 @@ import {
   parseArgs,
   parseTaskAndHandoff,
   readFileBufferChecked,
+  readJsonl,
   scanMarkdownLinks,
   walkFilesNoFollow,
 } from "./_shared.mjs";
@@ -148,6 +149,41 @@ function main() {
     }
     if (parsed.taskState === "无" && (parsed.taskId !== "无" || parsed.handoffId !== "无")) {
       errors.push(`空闲状态下 TASK/HANDOFF ID 应均为 "无"（当前 TASK="${parsed.taskId}", HANDOFF="${parsed.handoffId}"）`);
+    }
+  }
+
+  // 可选事件内核文件校验（state.json / journal.jsonl / dead-ends.jsonl）
+  const statePath = path.join(targetRoot, ".awp", "state.json");
+  const stateStat = lstatSafe(statePath);
+  if (stateStat) {
+    if (stateStat.isSymbolicLink() || !stateStat.isFile()) {
+      errors.push("受管文件为符号链接或非普通文件: .awp/state.json");
+    } else {
+      try {
+        const stObj = JSON.parse(readFileBufferChecked(statePath).text);
+        if (stObj.schemaVersion !== 1 || typeof stObj.taskId !== "string" || !stObj.taskId) {
+          errors.push(".awp/state.json 缺少合法 schemaVersion=1 或 taskId");
+        } else if (info.taskId && info.taskId !== stObj.taskId) {
+          errors.push(`state.json 与 TASK.md ID 不一致: state="${stObj.taskId}" vs TASK="${info.taskId}"`);
+        }
+      } catch (err) {
+        errors.push(`.awp/state.json 不是合法 JSON: ${err.message}`);
+      }
+    }
+  }
+  for (const jsonlRel of [".awp/journal.jsonl", ".awp/dead-ends.jsonl"]) {
+    const jPath = path.join(targetRoot, jsonlRel);
+    const jStat = lstatSafe(jPath);
+    if (jStat) {
+      if (jStat.isSymbolicLink() || !jStat.isFile()) {
+        errors.push(`受管文件为符号链接或非普通文件: ${jsonlRel}`);
+      } else {
+        try {
+          readJsonl(jPath);
+        } catch (err) {
+          errors.push(err.message);
+        }
+      }
     }
   }
 

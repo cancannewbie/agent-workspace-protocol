@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 
@@ -901,4 +903,144 @@ export function extractZipSafe(zipPath, destDir) {
   }
 
   return { extractedFiles, skippedSymlinks };
+}
+
+/**
+ * Append a JSON object as a single UTF-8 (no BOM) line to a .jsonl file.
+ */
+export function appendJsonl(filePath, record) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const line = `${JSON.stringify(record)}\n`;
+  fs.appendFileSync(filePath, Buffer.from(line, "utf8"));
+}
+
+/**
+ * Read all non-empty lines from a .jsonl file with line-level validation.
+ */
+export function readJsonl(filePath) {
+  const stat = lstatSafe(filePath);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+    return [];
+  }
+  const text = readFileBufferChecked(filePath).text;
+  const rows = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i].trim();
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("条目必须是 JSON 对象");
+      }
+      rows.push(parsed);
+    } catch (err) {
+      throw new Error(`JSONL 解析失败 (${filePath}:${i + 1}): ${err.message}`);
+    }
+  }
+  return rows;
+}
+
+/**
+ * Compute a deterministic fingerprint of project code files excluding .awp/, .git/, and node_modules/.
+ * Uses a temporary Git index when inside a Git repository, or recursive file hashing otherwise.
+ */
+export function computeCodeTreeHash(targetRoot) {
+  const absRoot = path.resolve(targetRoot);
+  const gitCheck = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
+    cwd: absRoot,
+    encoding: "utf8",
+  });
+
+  if (!gitCheck.error && gitCheck.status === 0 && gitCheck.stdout.trim() === "true") {
+    const tmpIndex = path.join(os.tmpdir(), `awp-codehash-idx-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
+    try {
+      const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
+      const headRes = spawnSync("git", ["rev-parse", "--verify", "HEAD"], { cwd: absRoot, encoding: "utf8" });
+      if (!headRes.error && headRes.status === 0) {
+        spawnSync("git", ["read-tree", headRes.stdout.trim()], { cwd: absRoot, encoding: "utf8", env });
+      }
+      const addRes = spawnSync("git", ["add", "-A"], { cwd: absRoot, encoding: "utf8", env });
+      if (!addRes.error && addRes.status === 0) {
+        spawnSync("git", ["rm", "-rf", "--cached", "--ignore-unmatch", ".awp"], {
+          cwd: absRoot,
+          encoding: "utf8",
+          env,
+        });
+        const treeRes = spawnSync("git", ["write-tree"], { cwd: absRoot, encoding: "utf8", env });
+        if (!treeRes.error && treeRes.status === 0) {
+          return treeRes.stdout.trim();
+        }
+      }
+    } finally {
+      try {
+        if (fs.existsSync(tmpIndex)) fs.unlinkSync(tmpIndex);
+      } catch {
+        // Ignore cleanup error
+      }
+    }
+  }
+
+  // Fallback non-git tree hash
+  const files = [];
+  function walk(dir) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === ".git" || entry.name === ".awp" || entry.name === "node_modules") continue;
+      const full = path.join(dir, entry.name);
+      const st = lstatSafe(full);
+      if (!st || st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        walk(full);
+      } else if (st.isFile()) {
+        const rel = path.relative(absRoot, full).split(path.sep).join("/");
+        files.push({ rel, full });
+      }
+    }
+  }
+  walk(absRoot);
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+
+  const hash = crypto.createHash("sha256");
+  for (const item of files) {
+    const fileHash = sha256Buffer(fs.readFileSync(item.full));
+    hash.update(`${item.rel}\0${fileHash}\n`);
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * Return changed code file paths (POSIX relative, excluding .awp/) in a Git worktree.
+ */
+export function getChangedCodeFiles(targetRoot) {
+  const absRoot = path.resolve(targetRoot);
+  const res = spawnSync("git", ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"], {
+    cwd: absRoot,
+    encoding: "utf8",
+  });
+  if (res.error || res.status !== 0) {
+    return [];
+  }
+
+  const changed = [];
+  for (const rawLine of String(res.stdout || "").split(/\r?\n/)) {
+    if (!rawLine) continue;
+    let filePart = rawLine.slice(3).trim();
+    if (!filePart) continue;
+    if (filePart.includes(" -> ")) {
+      filePart = filePart.split(" -> ").pop().trim();
+    }
+    if (filePart.startsWith('"') && filePart.endsWith('"')) {
+      filePart = filePart.slice(1, -1);
+    }
+    const rel = filePart.split("\\").join("/");
+    if (rel === ".awp" || rel.startsWith(".awp/")) continue;
+    changed.push(rel);
+  }
+  return [...new Set(changed)];
 }

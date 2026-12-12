@@ -22,8 +22,8 @@ description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace 
 | --- | --- | --- |
 | 初始化项目 / 接入或升级工作区 | 排他建立/升级 `.awp/`、`.agents/skills/`、`AGENTS.md` 与多客户端薄指针（支持 `--adapters auto\|all\|none` / `awp adapt`） | [init.mjs](scripts/init.mjs) / [无损接入](references/INITIALIZE.md) |
 | 恢复最小上下文 / 开关托管 / 隐形快照 | 输出最小上下文；查看/切换 `autopilot`；用 `awp checkpoint` 留隐形 Git 快照防改坏 | [context.mjs](scripts/context.mjs) / [checkpoint.mjs](scripts/checkpoint.mjs) |
-| 开始任务 / 保存进度 / 交接 / 继续 | 归档旧任务、对齐方向建新任务、写五字段精简交接或对照工作树恢复 | [工作流细则](references/WORKFLOWS.md) |
-| 验收任务 / 检查项目 | 复跑验收并归档重算链接，或校验 Schema、`autopilot`、无 BOM、大小写与相对链接 | [archive.mjs](scripts/archive.mjs) / [check.mjs](scripts/check.mjs) |
+| 开始任务 / 保存进度 / 交接 / 继续 | 归档旧任务、对齐方向建新任务，或通过 `awp task` / `awp deadend` 维护抗强杀事件状态与死胡同账本 | [工作流细则](references/WORKFLOWS.md) / [state.mjs](scripts/state.mjs) |
+| 验收任务 / 零信任校验 / 检查项目 | 复跑验收并归档重算链接，或用 `awp verify` 签发不可伪造代码树证据（含白名单/连续失败熔断）与 `check.mjs` 校验 | [verify.mjs](scripts/verify.mjs) / [check.mjs](scripts/check.mjs) |
 
 ## 本地技能目录与加载管理（AWP-005）
 

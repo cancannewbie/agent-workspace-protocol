@@ -16,7 +16,7 @@ import {
 import { SKILL_ROOT, detectClientTargets } from "./install.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_VERSION = "0.5.0";
+const CLI_VERSION = "0.6.0";
 
 function printHelp() {
   console.log(`AWP CLI v${CLI_VERSION} (零依赖跨平台入口)
@@ -27,8 +27,11 @@ function printHelp() {
 命令:
   init       无损初始化或升级工作区 (转发 init.mjs)
   adapt      一键投影多客户端薄指针 (CLAUDE.md / .cursor/rules/awp.mdc / copilot-instructions.md)
+  task       抗强杀事件内核 (start | plan | step | complete | status | render)
+  deadend    负向记忆 / 已否决路径账本 (add | list)
+  verify     零信任真实命令证据签发与熔断解卡 (run | lock | resolve)
   checkpoint 隐形 Git 时间胶囊 (create | list | restore | prune)
-  context    输出最小冷启动上下文（含 INDEX.md 与工作树状态，绝不展开记忆正文）
+  context    输出最小冷启动上下文（含熔断、死胡同、过期证据与工作树状态，绝不展开记忆正文）
   autopilot  查看或切换无感自动托管开关 (status | on | off)
   check      校验工作区结构、Schema、ID 一致性、大小写与相对链接 (转发 check.mjs)
   archive    归档当前已完成任务并重算相对链接 (转发 archive.mjs)
@@ -263,6 +266,9 @@ function main() {
     return forwardScript("init.mjs", adaptArgs);
   }
   if (cmd === "checkpoint") return forwardScript("checkpoint.mjs", rest);
+  if (cmd === "task") return forwardScript("state.mjs", ["task", ...rest]);
+  if (cmd === "deadend") return forwardScript("state.mjs", ["deadend", ...rest]);
+  if (cmd === "verify") return forwardScript("verify.mjs", rest);
   if (cmd === "context") return forwardScript("context.mjs", rest);
   if (cmd === "autopilot") return runAutopilot(rest);
   if (cmd === "check") return forwardScript("check.mjs", rest);
