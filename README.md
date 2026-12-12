@@ -34,6 +34,7 @@
 - **典型场景**：初始化一次后，日常只顾写代码或聊需求，不需要反复手敲“开始任务 / 保存进度 / 交接任务”；开新对话或切换另一款智能体时自动接续进度，同时**不重读全量记忆文件**撑爆上下文。
 - **核心机制**：
   - **默认开启、随时可开关**：`.awp/workspace.json` 默认启用 `"autopilot": true`（保留 `protocolVersion: "0.1.0"` 完全向后兼容），可随时通过 `awp autopilot off | on | status` 切换。
+  - **硬工具 + 生命周期 Hooks 双轨增强（`v1.0.0`）**：除开箱即用的 `AGENTS.md` 纯文本托管外，提供零依赖单文件 `awp mcp serve`（暴露 `awp_resume` / `awp_checkpoint` / `awp_verify` / `awp_deadend_record` / `awp_memory_manage` / `awp_skill_install` / `awp_skill_load`）与 `awp hooks install`（`SessionStart`/`Stop` 自动追加事件日志与隐形快照兜底），支持 `awp adapt` 一键投影 `CLAUDE.md`、`.cursor/rules/awp.mdc`、`.github/copilot-instructions.md` 薄指针。
   - **三档价值闸门（绝不写流水账）**：纯问答与只读查看**零写入**；实质推进（新需求/改代码/决策/验收）静默维护 `TASK.md` 与精简五要素 `HANDOFF.md`（每项 1~2 行，末尾仅附 1 行 `[AWP]` 状态）；仅跨任务硬知识沉淀到 `.awp/memory/`。
   - **自适应免单独维护**：根目录 `AGENTS.md` 作为单一规则源，初始化默认排他生成 3 行 `CLAUDE.md` 薄指针（仅引用 `@AGENTS.md`，可用 `--no-claude-md` 关闭），切换 Antigravity / Codex / Claude Code / Cursor 无需分别维护多套规则。
   - **最小上下文恢复（`awp context`）**：新会话冷启动只读 `TASK.md`、`HANDOFF.md`、`memory/INDEX.md` 索引及工作树变更，**禁止全量展开 `.awp/memory/*.md` 正文**，仅命中索引「何时读取」时单点加载。

@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.0] - 2026-12-12
+
+### Added
+
+- **单文件零依赖 MCP Server（`awp mcp`）**：
+  - 新增 [.agents/skills/awp/scripts/mcp.mjs](.agents/skills/awp/scripts/mcp.mjs)，支持 stdio JSON-RPC 2.0（同时兼容换行分隔与 `Content-Length` 帧），暴露 7 个硬原语工具：`awp_resume`、`awp_checkpoint`、`awp_verify`、`awp_deadend_record`、`awp_memory_manage`、`awp_skill_install`（默认强制安装至项目 `.agents/skills/<name>/`）与 `awp_skill_load`，并提供 `awp mcp config --client codex|claude|cursor|generic`。
+- **客户端生命周期 Hooks 自动兜底（`awp hooks`）**：
+  - 新增 [.agents/skills/awp/scripts/hooks.mjs](.agents/skills/awp/scripts/hooks.mjs)，支持 `SessionStart` 最小冷启动与 `Stop`/`PostTool` 崩溃自动记录 `journal.jsonl`、创建隐形 Git 快照与刷新 `HANDOFF.md`，支持向 `.claude/settings.json` 与 `.cursor/hooks.json` 无损安装/状态检查/卸载。
+- **规范定版 `AWP-007` ~ `AWP-009`**：
+  - 新增 [AWP-007.md](specification/AWP-007.md)、[AWP-008.md](specification/AWP-008.md) 与 [AWP-009.md](specification/AWP-009.md)，升级 [specification/README.md](specification/README.md) 索引；新增 `T24` 与 `T25` 自动化端到端测试。
+
 ## [0.7.0] - 2026-12-12
 
 ### Added

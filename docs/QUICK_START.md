@@ -71,6 +71,9 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 
 ### 无感自动托管与冷启动上下文
 
+- **单文件 MCP Server 与客户端生命周期 Hooks（`v1.0.0`）**：
+  - `awp mcp config --client codex|claude|cursor|generic`：一键生成零依赖 `awp-mcp` 配置，暴露 7 个确定性原语工具（强制技能默认装项目内、真实命令签发证据、死胡同记录与恢复）；
+  - `awp hooks install --client all --target .`：自动向 `.claude/settings.json` 与 `.cursor/hooks.json` 挂载 `SessionStart` 与 `Stop` 钩子，崩溃或遗忘交接时自动追加事件日志与隐形快照。
 - **代码锚定记忆代谢、个人大脑与跨仓联邦（`v0.7.0`）**：
   - `awp memory save|audit|confirm|retire|recall`：将长期记忆绑定代码锚点（文件/符号），代码删改自动标记 `suspect`，修改相关文件时精准按路径召回；
   - `awp profile init|set|show` & `awp radar`：把个人工程偏好/红线留在用户级 `~/.awp/` 跨项目继承，并用 `awp radar` 一览本机所有项目的当前进度；

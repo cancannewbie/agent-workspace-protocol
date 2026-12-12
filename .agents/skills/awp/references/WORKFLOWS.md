@@ -96,6 +96,9 @@
      - `awp memory save|audit|confirm|retire|recall` 让记忆绑定代码文件/符号锚点与路径 glob 触发器，锚点代码被删改时自动标 `suspect`，触碰相关文件路径时精准按需召回；
      - `awp profile init|show|set` 与 `awp radar [register|list|prune]` 维护跨项目复用的个人偏好/全局红线及本机多项目进度雷达；
      - `workspace.json` 支持 `links` 关联多仓库（`awp context --with-links` 只读联调摘要）与 `--local-state`（将瞬态状态排除到 `.git/info/exclude`，不污染团队仓库）。
+   - **单文件 MCP Server 与客户端生命周期 Hooks（`v1.0.0`）**：
+     - `awp mcp serve`（及 `awp mcp config --client codex|claude|cursor|generic`）暴露 7 个零依赖硬工具（`awp_resume`、`awp_checkpoint`、`awp_verify`、`awp_deadend_record`、`awp_memory_manage`、`awp_skill_install`、`awp_skill_load`），突破纯提示词软约束；
+     - `awp hooks install|status|uninstall|run` 支持一键挂接 Claude Code 与 Cursor 的 `SessionStart` / `Stop` 钩子，会话退出或中断时自动记录 `journal.jsonl`、创建隐形快照并刷新 `HANDOFF.md`。
    - **同步到各客户端**：`awp skill sync [名称]`（按 SHA-256 仅更新有变化的副本）或 `install <名称|路径>|--all --force`。
 3. **搜索、包装与规范体检**：
    - `search <关键词>` 跨项目、已绑定源与全局目录模糊查找；

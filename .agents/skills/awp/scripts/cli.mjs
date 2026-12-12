@@ -16,7 +16,7 @@ import {
 import { SKILL_ROOT, detectClientTargets } from "./install.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_VERSION = "0.7.0";
+const CLI_VERSION = "1.0.0";
 
 function printHelp() {
   console.log(`AWP CLI v${CLI_VERSION} (零依赖跨平台入口)
@@ -27,6 +27,8 @@ function printHelp() {
 命令:
   init       无损初始化或升级工作区 (转发 init.mjs，支持 --local-state)
   adapt      一键投影多客户端薄指针 (CLAUDE.md / .cursor/rules/awp.mdc / copilot-instructions.md)
+  mcp        启动单文件零依赖 MCP Server 或生成配置 ([serve | config])
+  hooks      安装或运行客户端生命周期 Hooks (install | status | uninstall | run)
   task       抗强杀事件内核 (start | plan | step | complete | status | render)
   deadend    负向记忆 / 已否决路径账本 (add | list)
   verify     零信任真实命令证据签发与熔断解卡 (run | lock | resolve)
@@ -269,6 +271,8 @@ function main() {
     return forwardScript("init.mjs", adaptArgs);
   }
   if (cmd === "checkpoint") return forwardScript("checkpoint.mjs", rest);
+  if (cmd === "mcp") return forwardScript("mcp.mjs", rest);
+  if (cmd === "hooks") return forwardScript("hooks.mjs", rest);
   if (cmd === "task") return forwardScript("state.mjs", ["task", ...rest]);
   if (cmd === "deadend") return forwardScript("state.mjs", ["deadend", ...rest]);
   if (cmd === "verify") return forwardScript("verify.mjs", rest);

@@ -1444,6 +1444,214 @@ async function main() {
     }
   });
 
+  // T24 单文件零依赖 MCP Server stdio 握手与 7 工具链实测
+  test("T24 单文件零依赖 MCP Server stdio 握手与 7 工具链实测", async () => {
+    const projDir = path.join(tmpRoot, "t24-mcp-proj");
+    assert.equal(runNode(INIT_JS, ["--target", projDir]).status, 0);
+    const skillZip = path.join(tmpRoot, "mcp-demo-skill.zip");
+    buildTestZip(skillZip, [
+      {
+        name: "mcp-demo/SKILL.md",
+        data: "---\nname: mcp-demo-skill\ndescription: Installed via awp_skill_install MCP tool.\n---\n\n# MCP Demo\n",
+      },
+    ]);
+
+    const codexCfg = runNode(CLI_JS, ["mcp", "config", "--client", "codex"]);
+    assert.equal(codexCfg.status, 0);
+    assert.ok(codexCfg.stdout.includes("[mcp_servers.awp]"));
+    const claudeCfg = JSON.parse(runNode(CLI_JS, ["mcp", "config", "--client", "claude", "--json"]).stdout);
+    assert.ok(claudeCfg.config.mcpServers.awp);
+
+    const child = spawn(process.execPath, [CLI_JS, "mcp", "serve"], {
+      cwd: REPO_ROOT,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    let stderrText = "";
+    child.stderr.on("data", (d) => {
+      stderrText += d;
+    });
+
+    const pending = new Map();
+    let lineBuf = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      lineBuf += chunk;
+      let idx;
+      while ((idx = lineBuf.indexOf("\n")) !== -1) {
+        const raw = lineBuf.slice(0, idx).trim();
+        lineBuf = lineBuf.slice(idx + 1);
+        if (!raw) continue;
+        const msg = JSON.parse(raw);
+        if (msg.id !== undefined && pending.has(msg.id)) {
+          pending.get(msg.id)(msg);
+          pending.delete(msg.id);
+        }
+      }
+    });
+
+    function rpcCall(id, method, params = {}) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`MCP RPC 超时: id=${id} method=${method} stderr=${stderrText}`));
+        }, 10000);
+        pending.set(id, (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      });
+    }
+
+    try {
+      const initMsg = await rpcCall(1, "initialize", {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "test-client", version: "1.0" },
+      });
+      assert.equal(initMsg.result.serverInfo.name, "awp-mcp");
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+
+      const listMsg = await rpcCall(2, "tools/list", {});
+      const toolNames = listMsg.result.tools.map((t) => t.name);
+      for (const expected of [
+        "awp_resume",
+        "awp_checkpoint",
+        "awp_verify",
+        "awp_deadend_record",
+        "awp_memory_manage",
+        "awp_skill_install",
+        "awp_skill_load",
+      ]) {
+        assert.ok(toolNames.includes(expected), `missing tool ${expected}`);
+      }
+
+      const startMsg = await rpcCall(3, "tools/call", {
+        name: "awp_checkpoint",
+        arguments: { target: projDir, action: "start", id: "MCP-001", goal: "通过 MCP 工具链完成全流程", steps: "步骤一" },
+      });
+      assert.equal(startMsg.result.isError, false, startMsg.result.content[0].text);
+
+      const deMsg = await rpcCall(4, "tools/call", {
+        name: "awp_deadend_record",
+        arguments: { target: projDir, approach: "旧方案", reason: "已证伪" },
+      });
+      assert.equal(deMsg.result.isError, false);
+
+      const verMsg = await rpcCall(5, "tools/call", {
+        name: "awp_verify",
+        arguments: { target: projDir, stepId: "S1", autoDone: true, cmd: "node -e \"console.log('MCP_VERIFIED')\"" },
+      });
+      assert.equal(verMsg.result.isError, false);
+      assert.equal(JSON.parse(verMsg.result.content[0].text).verification.trust, "attested");
+
+      const memMsg = await rpcCall(6, "tools/call", {
+        name: "awp_memory_manage",
+        arguments: { target: projDir, action: "save", topic: "mcp-note", title: "MCP 笔记", content: "MCP 工具验证通过。" },
+      });
+      assert.equal(memMsg.result.isError, false);
+
+      const instMsg = await rpcCall(7, "tools/call", {
+        name: "awp_skill_install",
+        arguments: { target: projDir, source: skillZip },
+      });
+      assert.equal(instMsg.result.isError, false, instMsg.result.content[0].text);
+      assert.ok(fs.existsSync(path.join(projDir, ".agents", "skills", "mcp-demo-skill", "SKILL.md")));
+
+      const loadMsg = await rpcCall(8, "tools/call", {
+        name: "awp_skill_load",
+        arguments: { target: projDir, nameOrPath: "mcp-demo-skill" },
+      });
+      assert.equal(loadMsg.result.isError, false);
+      assert.ok(loadMsg.result.content[0].text.includes("mcp-demo-skill"));
+
+      const resumeMsg = await rpcCall(9, "tools/call", {
+        name: "awp_resume",
+        arguments: { target: projDir },
+      });
+      assert.equal(resumeMsg.result.isError, false);
+      const resumeJson = JSON.parse(resumeMsg.result.content[0].text);
+      assert.equal(resumeJson.taskId, "MCP-001");
+      assert.equal(resumeJson.deadEnds.length, 1);
+      assert.equal(resumeJson.stateSummary.doneSteps, 1);
+
+      const exitPromise = new Promise((resolve) => child.on("close", (code) => resolve(code)));
+      child.stdin.end();
+      const exitCode = await exitPromise;
+      assert.equal(exitCode, 0, `mcp exit=${exitCode} stderr=${stderrText}`);
+    } finally {
+      if (!child.killed) {
+        try {
+          child.kill();
+        } catch {
+          // Ignore cleanup error
+        }
+      }
+    }
+  });
+
+  // T25 生命周期 Hooks 安装、模拟崩溃自动兜底恢复与卸载
+  test("T25 生命周期 Hooks 安装、模拟崩溃自动兜底恢复与卸载", () => {
+    const dir = path.join(tmpRoot, "t25-hooks");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+
+    const gitCheck = spawnSync("git", ["--version"], { encoding: "utf8" });
+    if (!gitCheck.error && gitCheck.status === 0) {
+      assert.equal(spawnSync("git", ["init"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.email", "awp@example.com"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.name", "AWP Test"], { cwd: dir, encoding: "utf8" }).status, 0);
+      fs.writeFileSync(path.join(dir, "base.txt"), "init\n", "utf8");
+      assert.equal(spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["commit", "-m", "init"], { cwd: dir, encoding: "utf8" }).status, 0);
+    }
+
+    // 预设 .claude/settings.json 保留用户自定义配置
+    const claudeSettingsPath = path.join(dir, ".claude", "settings.json");
+    fs.mkdirSync(path.dirname(claudeSettingsPath), { recursive: true });
+    fs.writeFileSync(claudeSettingsPath, JSON.stringify({ customFlag: true }, null, 2) + "\n", "utf8");
+
+    const instRes = runNode(CLI_JS, ["hooks", "install", "--client", "all", "--target", dir, "--json"]);
+    assert.equal(instRes.status, 0, instRes.stderr || instRes.stdout);
+    const claudeAfter = JSON.parse(fs.readFileSync(claudeSettingsPath, "utf8"));
+    assert.equal(claudeAfter.customFlag, true);
+    assert.ok(Array.isArray(claudeAfter.hooks.SessionStart) && claudeAfter.hooks.SessionStart.length === 1);
+    assert.ok(Array.isArray(claudeAfter.hooks.Stop) && claudeAfter.hooks.Stop.length === 1);
+    assert.ok(fs.existsSync(path.join(dir, ".cursor", "hooks.json")));
+
+    const stRes = JSON.parse(runNode(CLI_JS, ["hooks", "status", "--client", "all", "--target", dir, "--json"]).stdout);
+    assert.ok(stRes.results.every((r) => r.status === "installed"));
+
+    // 开启任务并新建未写入交接的代码文件，模拟中途退出触发 stop hook 自动兜底
+    assert.equal(runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "HK-001", "--goal", "Hooks 兜底"]).status, 0);
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src", "wip.mjs"), "export const wip = 1;\n", "utf8");
+
+    const stopRes = runNode(CLI_JS, ["hooks", "run", "stop", "--target", dir, "--json"]);
+    assert.equal(stopRes.status, 0, stopRes.stderr || stopRes.stdout);
+    const stopJson = JSON.parse(stopRes.stdout);
+    assert.equal(stopJson.handoffRefreshed, true);
+    assert.ok(stopJson.changedFilesCount >= 1);
+    assert.ok(fs.readFileSync(path.join(dir, ".awp", "HANDOFF.md"), "utf8").includes("src/wip.mjs"));
+    assert.ok(fs.readFileSync(path.join(dir, ".awp", "journal.jsonl"), "utf8").includes("hook.auto_snapshot"));
+
+    if (!gitCheck.error && gitCheck.status === 0) {
+      assert.ok(stopJson.checkpointId);
+      const cpList = JSON.parse(runNode(CLI_JS, ["checkpoint", "list", "--target", dir, "--json"]).stdout);
+      assert.ok(cpList.count >= 1);
+    }
+
+    const ssRes = JSON.parse(runNode(CLI_JS, ["hooks", "run", "session-start", "--target", dir, "--json"]).stdout);
+    assert.equal(ssRes.taskId, "HK-001");
+
+    // 卸载 Hooks 后用户原有 customFlag 仍完整保留
+    const uninstRes = JSON.parse(runNode(CLI_JS, ["hooks", "uninstall", "--client", "all", "--target", dir, "--json"]).stdout);
+    assert.ok(uninstRes.results.every((r) => r.status === "uninstalled"));
+    const claudeClean = JSON.parse(fs.readFileSync(claudeSettingsPath, "utf8"));
+    assert.equal(claudeClean.customFlag, true);
+    assert.equal(claudeClean.hooks, undefined);
+  });
+
   let passed = 0;
   try {
     for (const t of tests) {

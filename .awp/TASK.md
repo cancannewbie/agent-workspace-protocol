@@ -1,16 +1,15 @@
 # 当前任务
 
-- ID：TASK-021
+- ID：TASK-022
 - 状态：已完成
-- 目标与范围：执行 AWP 下一代演进计划 Phase 3（`v0.7.0`）：代码锚定记忆自动代谢（`memory.mjs`）、个人大脑与跨项目雷达（`profile.mjs`）、跨仓联邦（`workspace.json` `links`）与团队/个人状态分层（`localState: "local-only"`）。
+- 目标与范围：执行 AWP 下一代演进计划最终阶段 Phase 4（`v1.0.0`）：单文件零依赖 MCP Server（`mcp.mjs`）、客户端生命周期 Hooks（`hooks.mjs`）、规范分卷 `AWP-007`~`AWP-009` 定版与 `T24`~`T25` 端到端测试。
 - 执行清单：
-  - [x] 扩展 `workspace.schema.json`、`_shared.mjs`、`check.mjs` 与 `init.mjs`（`--local-state` 与 `.git/info/exclude` 排除）
-  - [x] 新建 `memory.mjs`（`awp memory save|audit|confirm|retire|recall` 与代码锚定代谢）
-  - [x] 新建 `profile.mjs`（`awp profile` 与 `awp radar`）
-  - [x] 升级 `context.mjs`、`cli.mjs` 与 `package.json`（`v0.7.0`）
-  - [x] 同步 `SKILL.md`、`WORKFLOWS.md`、`QUICK_START.md`、`CHANGELOG.md`、`.awp/PLAN.md`
-  - [x] 在 `tests/run-all.mjs` 新增 `T22`~`T23`，跑通 `npm test`（23/23）、`check.mjs`、`install --force`、`doctor` 并推送到 `origin main`
+  - [x] 新建 `mcp.mjs`（stdio JSON-RPC 2.0 MCP Server + 7 个硬原语 + `config` 生成）
+  - [x] 新建 `hooks.mjs`（`session-start`/`stop`/`post-tool` 自动兜底 + Claude/Cursor Hook 安装/状态/卸载）
+  - [x] 升级 `cli.mjs` 与 `package.json` 至 `1.0.0`
+  - [x] 新建 `AWP-007.md`~`AWP-009.md` 并同步更新 `specification/README.md`、`SKILL.md`、`WORKFLOWS.md`、`QUICK_START.md`、`README.md`、`CHANGELOG.md`、`.awp/PLAN.md`
+  - [x] 在 `tests/run-all.mjs` 新增 `T24`~`T25`，跑通 `npm test`（25/25）、`check.mjs`、`npm pack --dry-run`、`install --force`、`doctor` 并推送到 `origin main`
 - 验收条件及验证方式：
-  1. `npm test` 全量 `23/23` 通过（含 `T22` 记忆锚点变 `suspect` 与按路径召回、`T23` 个人大脑/雷达/跨仓只读拉取与 `local-only` 排除）。
-  2. `node .agents/skills/awp/scripts/check.mjs --target .` 0 错误 0 警告。
-  3. `node .agents/skills/awp/scripts/cli.mjs install --force` 与 `doctor` 全部 `in-sync`（`v0.7.0`），改动提交并推送至 `origin main`。
+  1. `npm test` 全量 `25/25` 通过（含 `T24` MCP stdio 7 工具全链路与 `T25` Hooks 模拟强杀自动恢复）。
+  2. `node .agents/skills/awp/scripts/check.mjs --target .` 0 错误 0 警告，`npm pack --dry-run` 退出码 0。
+  3. `node .agents/skills/awp/scripts/cli.mjs install --force` 与 `doctor` 全部 `in-sync`（`v1.0.0`），改动提交并推送至 `origin main`。
