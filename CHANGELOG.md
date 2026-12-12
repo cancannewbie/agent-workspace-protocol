@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0] - 2026-12-12
+
+### Added
+
+- **多客户端薄指针投影（Adapter Matrix）**：
+  - `awp init` 与 `init.sh`/`init.ps1` 新增 `--adapters <auto|all|none|claude,cursor,copilot>`，并在 [cli.mjs](.agents/skills/awp/scripts/cli.mjs) 新增一键 `awp adapt` 子命令，基于单一规则源 `AGENTS.md` 自动排他投影 `CLAUDE.md`、`.cursor/rules/awp.mdc` 与 `.github/copilot-instructions.md`。
+- **`.zip` 技能直装项目内**：
+  - 在 [_shared.mjs](.agents/skills/awp/scripts/_shared.mjs) 实现零依赖 `extractZipSafe`（含 Zip Slip 路径穿越与符号链接拦截），[skill.mjs](.agents/skills/awp/scripts/skill.mjs) `add` 原生支持 `.zip` 压缩包直接安装进项目 `.agents/skills/<name>/`。
+- **隐形 Git 时间胶囊与安全硬停门**：
+  - 新增 [.agents/skills/awp/scripts/checkpoint.mjs](.agents/skills/awp/scripts/checkpoint.mjs) 与 `awp checkpoint <create|list|restore|prune>`，使用独立临时索引与私有 `refs/awp/checkpoints/*` 保存工作树快照，零污染 `git log` 与 `git stash list`；
+  - [workspace.schema.json](schemas/workspace.schema.json) 与 [check.mjs](.agents/skills/awp/scripts/check.mjs) 新增可选 `safetyGates` 校验，Autopilot 第 3 条补充不可逆操作确认与快照提示。
+
 ## [0.4.1] - 2026-12-11
 
 ### Added

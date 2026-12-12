@@ -13,3 +13,8 @@
 11. 补齐小收口（`--merge-agents`、`--with-claude-md`、CI 升级到 `checkout@v7`/`setup-node@v7` 消除弃用告警），重构 `README.md` 突出三大关键能力与应用场景，并发布 `v0.3.1`。
 12. 实现无感自动托管模式（`autopilot` 默认开启与开关控制、三档克制落盘规则、`CLAUDE.md` 薄指针自适应、`awp context` 最小冷启动上下文命令与 `T13` 验证），发布 `v0.4.0`。
 13. 新增不依赖 Node.js 的跨平台一键初始化脚本（`init.sh` / `init.ps1` / `remote-init.sh` / `remote-init.ps1`），优化 `README.md` 顶部普适一键入口并纳入 CI 验证，发布 `v0.4.1`。
+14. **AWP 下一代演进路线（`v0.5.0` → `v1.0.0`）**：
+    - Phase 1（`v0.5.0`，当前阶段）：多客户端薄指针自动投影（`--adapters` / `awp adapt`）、`.zip` 技能直装项目内、隐形 Git 时间胶囊（`awp checkpoint`）与安全闸门；
+    - Phase 2（`v0.6.0`）：抗强杀事件内核（`state.json` + `journal.jsonl`）、死胡同账本（`dead-ends.jsonl`）、零信任证据签发与异构模型熔断升维；
+    - Phase 3（`v0.7.0`）：代码锚定记忆自动代谢、个人大脑（`~/.awp/`）、跨仓联邦与团队/个人状态分层；
+    - Phase 4（`v1.0.0`）：单文件零依赖 MCP Server 与客户端生命周期 Hooks 自动接管，发布 `v1.0.0`。

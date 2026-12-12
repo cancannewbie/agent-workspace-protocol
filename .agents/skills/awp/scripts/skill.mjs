@@ -11,6 +11,7 @@ import {
   copyDirExclusiveWithDiffs,
   copyDirFiltered,
   discoverSkillsInDir,
+  extractZipSafe,
   isExternalOrAnchorLink,
   lstatSafe,
   parseArgs,
@@ -18,6 +19,7 @@ import {
   readFileBufferChecked,
   readUserConfig,
   scanMarkdownLinks,
+  sha256Buffer,
   splitPathList,
   toValidSkillName,
   walkFilesNoFollow,
@@ -45,7 +47,7 @@ function printHelp() {
   check [name|path]   校验自定义技能规范（frontmatter、大小写、无BOM、断链与硬编码警告）
   install [name|path] 同步一个或全部（--all）技能到客户端全局目录（--force, --clients, --home）
   uninstall <name>    从客户端全局目录仅卸载指定技能（不影响同级其他技能）
-  add <name|path>     将本地/全局技能无损排他引入业务项目（--target <项目根>）
+  add <name|path|zip> 将本地/全局技能或 .zip 压缩包默认安装到项目 .agents/skills/（--target <项目根>）
   doctor [name|path]  核验技能源与全局副本的 SHA-256 一致性
   bundle [name]       导出含零 Node.js 降级安装脚本的离线多技能便携包（--out <dir>, --all）`);
 }
@@ -1049,14 +1051,116 @@ function cmdUninstall(positional, opts) {
   }
 }
 
+function applyForceOverwriteDiffs(srcDir, destDir, diffRels) {
+  const updated = [];
+  for (const rel of diffRels) {
+    const srcFile = path.join(srcDir, ...rel.split("/"));
+    const destFile = path.join(destDir, ...rel.split("/"));
+    const stat = lstatSafe(destFile);
+    if (stat && !stat.isSymbolicLink() && stat.isFile()) {
+      const buf = fs.readFileSync(srcFile);
+      if (sha256Buffer(buf) !== sha256Buffer(fs.readFileSync(destFile))) {
+        fs.writeFileSync(destFile, buf);
+        updated.push(rel);
+      }
+    }
+  }
+  return updated;
+}
+
+function resolveSkillFromZip(absZipPath, tmpExtractDir) {
+  const zipRes = extractZipSafe(absZipPath, tmpExtractDir);
+  if (isSingleSkillDir(tmpExtractDir)) {
+    const fm = parseSkillFrontmatter(readFileBufferChecked(path.join(tmpExtractDir, "SKILL.md")).text);
+    const skillName =
+      fm.name && SKILL_NAME_RE.test(fm.name)
+        ? fm.name
+        : toValidSkillName(path.basename(absZipPath, path.extname(absZipPath)));
+    return { skillRoot: tmpExtractDir, skillName, skippedSymlinks: zipRes.skippedSymlinks };
+  }
+
+  const found = discoverSkillsInDir(tmpExtractDir, { maxDepth: 2 });
+  if (found.length === 1) {
+    const item = found[0];
+    const skillName =
+      item.frontmatterName && SKILL_NAME_RE.test(item.frontmatterName)
+        ? item.frontmatterName
+        : toValidSkillName(item.name);
+    return { skillRoot: item.dir, skillName, skippedSymlinks: zipRes.skippedSymlinks };
+  }
+  if (found.length > 1) {
+    const names = found.map((s) => s.name).join(", ");
+    throw new Error(`压缩包 "${absZipPath}" 包含多个技能 (${names})，请先解压后使用 --source 指定单个技能导入。`);
+  }
+  const err = new Error(`压缩包 "${absZipPath}" 中未找到 SKILL.md，请确认技能结构或解压后运行 awp skill wrap。`);
+  err.exitCode = 2;
+  throw err;
+}
+
 function cmdAdd(positional, opts) {
   const nameOrPath = positional[0];
   if (!nameOrPath) {
-    console.error("ERROR: 请指定技能名称或本地技能目录路径");
+    console.error("ERROR: 请指定技能名称、本地技能目录或 .zip 压缩包路径");
     process.exit(1);
   }
   const projectRoot = path.resolve(opts.target || process.cwd());
   const homeDir = path.resolve(opts.home || os.homedir());
+
+  const candidateZipPath = path.resolve(nameOrPath);
+  const zipStat = lstatSafe(candidateZipPath);
+  if (
+    zipStat &&
+    !zipStat.isSymbolicLink() &&
+    zipStat.isFile() &&
+    candidateZipPath.toLowerCase().endsWith(".zip")
+  ) {
+    const tmpExtractDir = fs.mkdtempSync(path.join(os.tmpdir(), "awp-zip-skill-"));
+    try {
+      const { skillRoot, skillName, skippedSymlinks } = resolveSkillFromZip(candidateZipPath, tmpExtractDir);
+      const destDir = path.join(projectRoot, ".agents", "skills", skillName);
+      const copyRes = copyDirExclusiveWithDiffs(skillRoot, destDir);
+      let updated = [];
+      let remainingDiffs = copyRes.diffs;
+      if (opts.force && copyRes.diffs.length > 0) {
+        updated = applyForceOverwriteDiffs(skillRoot, destDir, copyRes.diffs);
+        const updatedSet = new Set(updated);
+        copyRes.kept = copyRes.kept.filter((k) => !updatedSet.has(k));
+        remainingDiffs = copyRes.diffs.filter((d) => !updatedSet.has(d));
+      }
+      const payload = {
+        ok: true,
+        fromZip: true,
+        name: skillName,
+        source: candidateZipPath,
+        target: destDir,
+        created: copyRes.created,
+        updated,
+        kept: copyRes.kept,
+        diffs: remainingDiffs,
+        skippedSymlinks,
+      };
+      if (opts.json) {
+        console.log(JSON.stringify(payload, null, 2));
+      } else {
+        console.log(`已从 .zip 压缩包安装技能 "${skillName}" 至项目内目录: ${destDir}`);
+        console.log(`- 源压缩包: ${candidateZipPath}`);
+        console.log(`- 新增 (${payload.created.length}): ${payload.created.join(", ") || "无"}`);
+        if (updated.length > 0) {
+          console.log(`- 强制更新 (${updated.length}): ${updated.join(", ")}`);
+        }
+        console.log(`- 保留 (${payload.kept.length}): ${payload.kept.join(", ") || "无"}`);
+        if (remainingDiffs.length > 0) {
+          console.log(`- 内容差异文件 (${remainingDiffs.length}): ${remainingDiffs.join(", ")}（可加 --force 覆盖）`);
+        }
+        if (skippedSymlinks.length > 0) {
+          console.log(`- 已跳过符号链接条目 (${skippedSymlinks.length}): ${skippedSymlinks.join(", ")}`);
+        }
+      }
+      return;
+    } finally {
+      fs.rmSync(tmpExtractDir, { recursive: true, force: true });
+    }
+  }
 
   const resolved = resolveSkillTargets({
     targetRoot: projectRoot,
@@ -1081,7 +1185,7 @@ function cmdAdd(positional, opts) {
   const destDir = path.join(projectRoot, ".agents", "skills", skill.name);
   if (fs.existsSync(destDir) && fs.realpathSync(destDir) === fs.realpathSync(skill.dir)) {
     if (opts.json) {
-      console.log(JSON.stringify({ ok: true, name: skill.name, source: skill.dir, target: destDir, created: [], kept: [], diffs: [] }, null, 2));
+      console.log(JSON.stringify({ ok: true, name: skill.name, source: skill.dir, target: destDir, created: [], updated: [], kept: [], diffs: [] }, null, 2));
     } else {
       console.log(`技能 "${skill.name}" 已在目标项目内，跳过自复制。`);
     }
@@ -1089,15 +1193,26 @@ function cmdAdd(positional, opts) {
   }
 
   const copyRes = copyDirExclusiveWithDiffs(skill.dir, destDir);
+  let updated = [];
+  let remainingDiffs = copyRes.diffs;
+  if (opts.force && copyRes.diffs.length > 0) {
+    updated = applyForceOverwriteDiffs(skill.dir, destDir, copyRes.diffs);
+    const updatedSet = new Set(updated);
+    copyRes.kept = copyRes.kept.filter((k) => !updatedSet.has(k));
+    remainingDiffs = copyRes.diffs.filter((d) => !updatedSet.has(d));
+  }
   if (opts.json) {
-    console.log(JSON.stringify({ ok: true, name: skill.name, source: skill.dir, target: destDir, ...copyRes }, null, 2));
+    console.log(JSON.stringify({ ok: true, name: skill.name, source: skill.dir, target: destDir, ...copyRes, updated, diffs: remainingDiffs }, null, 2));
   } else {
     console.log(`已将技能 "${skill.name}" 无损导入项目: ${destDir}`);
     console.log(`- 源位置: ${skill.dir}`);
     console.log(`- 新增 (${copyRes.created.length}): ${copyRes.created.join(", ") || "无"}`);
+    if (updated.length > 0) {
+      console.log(`- 强制更新 (${updated.length}): ${updated.join(", ")}`);
+    }
     console.log(`- 保留 (${copyRes.kept.length}): ${copyRes.kept.join(", ") || "无"}`);
-    if (copyRes.diffs.length > 0) {
-      console.log(`- 内容差异文件 (${copyRes.diffs.length}): ${copyRes.diffs.join(", ")}`);
+    if (remainingDiffs.length > 0) {
+      console.log(`- 内容差异文件 (${remainingDiffs.length}): ${remainingDiffs.join(", ")}`);
     }
   }
 }

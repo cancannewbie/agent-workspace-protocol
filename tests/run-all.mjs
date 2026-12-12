@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -82,6 +83,82 @@ function walkAllFiles(dirPath) {
     else if (entry.isFile()) out.push(full);
   }
   return out;
+}
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildTestZip(outZipPath, entries) {
+  const localChunks = [];
+  const centralChunks = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const rawBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data || "", "utf8");
+    const useDeflate = entry.deflate !== false;
+    const compBuf = useDeflate ? zlib.deflateRawSync(rawBuf) : rawBuf;
+    const method = useDeflate ? 8 : 0;
+    const sum = crc32(rawBuf);
+
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(0x0800, 6);
+    lh.writeUInt16LE(method, 8);
+    lh.writeUInt16LE(0, 10);
+    lh.writeUInt16LE(0, 12);
+    lh.writeUInt32LE(sum, 14);
+    lh.writeUInt32LE(compBuf.length, 18);
+    lh.writeUInt32LE(rawBuf.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    lh.writeUInt16LE(0, 28);
+    localChunks.push(lh, nameBuf, compBuf);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0x0800, 8);
+    cd.writeUInt16LE(method, 10);
+    cd.writeUInt16LE(0, 12);
+    cd.writeUInt16LE(0, 14);
+    cd.writeUInt32LE(sum, 16);
+    cd.writeUInt32LE(compBuf.length, 20);
+    cd.writeUInt32LE(rawBuf.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt16LE(0, 30);
+    cd.writeUInt16LE(0, 32);
+    cd.writeUInt16LE(0, 34);
+    cd.writeUInt16LE(0, 36);
+    cd.writeUInt32LE(0, 38);
+    cd.writeUInt32LE(offset, 42);
+    centralChunks.push(cd, nameBuf);
+
+    offset += lh.length + nameBuf.length + compBuf.length;
+  }
+
+  const cdSize = centralChunks.reduce((acc, b) => acc + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  fs.mkdirSync(path.dirname(outZipPath), { recursive: true });
+  fs.writeFileSync(outZipPath, Buffer.concat([...localChunks, ...centralChunks, eocd]));
 }
 
 async function main() {
@@ -823,6 +900,166 @@ async function main() {
       assert.equal(rUpg2.status, 0, rUpg2.stderr || rUpg2.stdout);
       assert.ok(rUpg2.stdout.includes("updated=0"));
     }
+  });
+
+  // T15 多客户端薄指针投影与无损升级
+  test("T15 多客户端薄指针投影与无损升级", async () => {
+    const autoDir = path.join(tmpRoot, "t15-auto");
+    fs.mkdirSync(path.join(autoDir, ".cursor"), { recursive: true });
+    fs.mkdirSync(path.join(autoDir, ".github"), { recursive: true });
+    const rAuto = JSON.parse(runNode(INIT_JS, ["--target", autoDir, "--json"]).stdout);
+    assert.ok(rAuto.adapters.created.includes("CLAUDE.md"));
+    assert.ok(rAuto.adapters.created.includes(".cursor/rules/awp.mdc"));
+    assert.ok(rAuto.adapters.created.includes(".github/copilot-instructions.md"));
+
+    const chkAuto = JSON.parse(runNode(CHECK_JS, ["--target", autoDir, "--json"]).stdout);
+    assert.equal(chkAuto.ok, true, JSON.stringify(chkAuto.errors));
+    assert.equal(chkAuto.errors.length, 0);
+    assert.equal(chkAuto.warnings.length, 0);
+
+    // 独立目录运行 awp adapt 一键投影全套客户端薄指针 + 二次零写入
+    const adaptDir = path.join(tmpRoot, "t15-adapt");
+    const rAdapt = JSON.parse(runNode(CLI_JS, ["adapt", "--target", adaptDir, "--json"]).stdout);
+    assert.ok(rAdapt.adapters.created.includes("CLAUDE.md"));
+    assert.ok(rAdapt.adapters.created.includes(".cursor/rules/awp.mdc"));
+    assert.ok(rAdapt.adapters.created.includes(".github/copilot-instructions.md"));
+
+    const snapAdapt = snapshotFiles(adaptDir);
+    await sleep(1100);
+    const rAdaptAgain = JSON.parse(runNode(CLI_JS, ["adapt", "--target", adaptDir, "--json"]).stdout);
+    assert.equal(rAdaptAgain.created.length, 0);
+    assert.equal(rAdaptAgain.updated.length, 0);
+    assert.deepEqual(snapshotFiles(adaptDir), snapAdapt);
+
+    // 存量 .github/copilot-instructions.md 默认不覆盖并报告 gap，传 --merge-agents 幂等追加
+    const mergeDir = path.join(tmpRoot, "t15-copilot-merge");
+    fs.mkdirSync(path.join(mergeDir, ".github"), { recursive: true });
+    const existingCopilot = path.join(mergeDir, ".github", "copilot-instructions.md");
+    fs.writeFileSync(existingCopilot, "# Repo Copilot Rules\n- Keep style.\n", "utf8");
+
+    const rGap = JSON.parse(runNode(INIT_JS, ["--target", mergeDir, "--json"]).stdout);
+    assert.ok(rGap.adapters.gaps.includes(".github/copilot-instructions.md"));
+    assert.equal(fs.readFileSync(existingCopilot, "utf8"), "# Repo Copilot Rules\n- Keep style.\n");
+
+    const rMerged = JSON.parse(runNode(INIT_JS, ["--target", mergeDir, "--merge-agents", "--json"]).stdout);
+    assert.ok(rMerged.adapters.updated.includes(".github/copilot-instructions.md"));
+    const mergedText = fs.readFileSync(existingCopilot, "utf8");
+    assert.ok(mergedText.includes("# Repo Copilot Rules"));
+    assert.ok(mergedText.includes("../AGENTS.md"));
+    const chkMerged = JSON.parse(runNode(CHECK_JS, ["--target", mergeDir, "--json"]).stdout);
+    assert.equal(chkMerged.ok, true, JSON.stringify(chkMerged.errors));
+  });
+
+  // T16 .zip 技能直装项目内与路径穿越防护
+  test("T16 .zip 技能直装项目内与路径穿越防护", () => {
+    const fakeHome = path.join(tmpRoot, "t16-home");
+    const globalSameDir = path.join(fakeHome, ".codex", "skills", "zip-demo-skill");
+    fs.mkdirSync(globalSameDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(globalSameDir, "SKILL.md"),
+      "---\nname: zip-demo-skill\ndescription: Global copy.\n---\n\n# Global\n",
+      "utf8",
+    );
+
+    const projDir = path.join(tmpRoot, "t16-proj");
+    assert.equal(runNode(INIT_JS, ["--target", projDir]).status, 0);
+
+    // 1. 合法技能压缩包（即使全局目录已有同名技能，仍必须安装到项目 .agents/skills/zip-demo-skill/）
+    const goodZip = path.join(tmpRoot, "zip-demo-skill.zip");
+    buildTestZip(goodZip, [
+      {
+        name: "wrapper-dir/SKILL.md",
+        data: "---\nname: zip-demo-skill\ndescription: Installed from zip.\n---\n\n# Zip Demo Skill\n",
+      },
+      {
+        name: "wrapper-dir/scripts/helper.mjs",
+        data: "export const ok = true;\n",
+      },
+    ]);
+
+    const addRes = runNode(SKILL_JS, ["add", goodZip, "--target", projDir, "--home", fakeHome, "--json"]);
+    assert.equal(addRes.status, 0, addRes.stderr || addRes.stdout);
+    const addJson = JSON.parse(addRes.stdout);
+    assert.equal(addJson.fromZip, true);
+    assert.equal(addJson.name, "zip-demo-skill");
+    const installedSkillDir = path.join(projDir, ".agents", "skills", "zip-demo-skill");
+    assert.ok(fs.existsSync(path.join(installedSkillDir, "SKILL.md")));
+    assert.ok(fs.existsSync(path.join(installedSkillDir, "scripts", "helper.mjs")));
+
+    const skillChk = runNode(SKILL_JS, ["check", installedSkillDir, "--json"]);
+    assert.equal(skillChk.status, 0, skillChk.stdout);
+
+    // 2. 含 ../evil.txt 的恶意 Zip Slip 压缩包必须被拒绝且不写出越界文件
+    const badZip = path.join(tmpRoot, "evil-slip.zip");
+    buildTestZip(badZip, [
+      { name: "SKILL.md", data: "---\nname: evil\ndescription: bad\n---\n" },
+      { name: "../evil.txt", data: "pwned\n" },
+    ]);
+    const badRes = runNode(SKILL_JS, ["add", badZip, "--target", projDir, "--home", fakeHome]);
+    assert.notEqual(badRes.status, 0);
+    assert.equal(fs.existsSync(path.join(os.tmpdir(), "evil.txt")), false);
+  });
+
+  // T17 隐形 Git 时间胶囊创建、回滚与清理
+  test("T17 隐形 Git 时间胶囊创建、回滚与清理", () => {
+    const gitCheck = spawnSync("git", ["--version"], { encoding: "utf8" });
+    if (gitCheck.error || gitCheck.status !== 0) {
+      return;
+    }
+
+    const repoDir = path.join(tmpRoot, "t17-git-cp");
+    assert.equal(runNode(INIT_JS, ["--target", repoDir]).status, 0);
+    assert.equal(spawnSync("git", ["init"], { cwd: repoDir, encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("git", ["config", "core.autocrlf", "false"], { cwd: repoDir, encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("git", ["config", "user.email", "awp@example.com"], { cwd: repoDir, encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("git", ["config", "user.name", "AWP Test"], { cwd: repoDir, encoding: "utf8" }).status, 0);
+
+    const trackedFile = path.join(repoDir, "app.txt");
+    fs.writeFileSync(trackedFile, "v1\n", "utf8");
+    assert.equal(spawnSync("git", ["add", "-A"], { cwd: repoDir, encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-m", "init"], { cwd: repoDir, encoding: "utf8" }).status, 0);
+
+    // 在工作区制造已跟踪修改 + 未跟踪新文件，打隐形快照
+    fs.writeFileSync(trackedFile, "v2-good\n", "utf8");
+    const untrackedKeep = path.join(repoDir, "notes.txt");
+    fs.writeFileSync(untrackedKeep, "keep-me\n", "utf8");
+
+    const cpRes = runNode(CLI_JS, ["checkpoint", "create", "--target", repoDir, "--label", "before-agent-b", "--json"]);
+    assert.equal(cpRes.status, 0, cpRes.stderr || cpRes.stdout);
+    const cpJson = JSON.parse(cpRes.stdout);
+    assert.equal(cpJson.ok, true);
+    assert.ok(cpJson.ref.startsWith("refs/awp/checkpoints/"));
+
+    // 验证不污染 git log 和 git stash list
+    const logOut = spawnSync("git", ["log", "--oneline"], { cwd: repoDir, encoding: "utf8" }).stdout.trim().split(/\r?\n/);
+    assert.equal(logOut.length, 1);
+    const stashOut = spawnSync("git", ["stash", "list"], { cwd: repoDir, encoding: "utf8" }).stdout.trim();
+    assert.equal(stashOut, "");
+
+    // 模拟新 Agent 改坏已跟踪文件、删掉 notes.txt 并新增垃圾文件
+    fs.writeFileSync(trackedFile, "broken-by-agent\n", "utf8");
+    fs.unlinkSync(untrackedKeep);
+    const junkFile = path.join(repoDir, "src", "junk.txt");
+    fs.mkdirSync(path.dirname(junkFile), { recursive: true });
+    fs.writeFileSync(junkFile, "junk\n", "utf8");
+
+    const restoreRes = runNode(CLI_JS, ["checkpoint", "restore", "--target", repoDir, "--id", cpJson.id, "--json"]);
+    assert.equal(restoreRes.status, 0, restoreRes.stderr || restoreRes.stdout);
+    const restoreJson = JSON.parse(restoreRes.stdout);
+    assert.equal(restoreJson.ok, true);
+    assert.ok(restoreJson.backupId);
+
+    // 验证工作区精确恢复到快照时刻且垃圾文件被清理
+    assert.equal(fs.readFileSync(trackedFile, "utf8"), "v2-good\n");
+    assert.equal(fs.readFileSync(untrackedKeep, "utf8"), "keep-me\n");
+    assert.equal(fs.existsSync(junkFile), false);
+
+    const listJson = JSON.parse(runNode(CLI_JS, ["checkpoint", "list", "--target", repoDir, "--json"]).stdout);
+    assert.equal(listJson.count, 2);
+
+    const pruneJson = JSON.parse(runNode(CLI_JS, ["checkpoint", "prune", "--target", repoDir, "--keep", "1", "--json"]).stdout);
+    assert.equal(pruneJson.kept, 1);
+    assert.equal(pruneJson.deleted.length, 1);
   });
 
   let passed = 0;

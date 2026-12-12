@@ -6,9 +6,13 @@ import {
   AGENTS_MERGE_SNIPPET,
   CLAUDE_MERGE_SNIPPET,
   CLAUDE_POINTER_CONTENT,
+  COPILOT_INSTRUCTIONS_CONTENT,
+  COPILOT_MERGE_SNIPPET,
+  CURSOR_RULE_CONTENT,
   PROTOCOL_NAME,
   PROTOCOL_VERSION,
   PROJECT_ID_RE,
+  hasAgentsPointerHints,
   hasAwpEntryHints,
   hasClaudePointerHints,
   lstatSafe,
@@ -79,6 +83,15 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
       return {
         ok: false,
         reason: `workspace.json autopilot 必须为布尔值（当前为 ${typeof parsed.autopilot}），已进入只读排查。`,
+      };
+    }
+    if (
+      parsed.safetyGates !== undefined &&
+      (!Array.isArray(parsed.safetyGates) || parsed.safetyGates.some((g) => typeof g !== "string"))
+    ) {
+      return {
+        ok: false,
+        reason: `workspace.json safetyGates 必须为字符串数组，已进入只读排查。`,
       };
     }
     return { ok: true, skipAwpBranch: false, hasExistingWorkspace: true };
@@ -168,10 +181,57 @@ function copySkillPackage(targetRoot, report, { allowUpdate = false } = {}) {
   report.skillCopy = allowUpdate ? "upgraded" : "done";
 }
 
+function resolveAdapterSelection(adaptersOpt, targetRoot, opts) {
+  const valid = new Set(["claude", "cursor", "copilot"]);
+  const raw = (adaptersOpt || "auto").trim().toLowerCase();
+  const selected = new Set();
+
+  if (raw === "none") {
+    return selected;
+  }
+  if (raw === "all") {
+    selected.add("claude");
+    selected.add("cursor");
+    selected.add("copilot");
+  } else if (raw === "auto") {
+    selected.add("claude");
+    const cursorDir = lstatSafe(path.join(targetRoot, ".cursor"));
+    if (cursorDir && cursorDir.isDirectory() && !cursorDir.isSymbolicLink()) {
+      selected.add("cursor");
+    }
+    const githubDir = lstatSafe(path.join(targetRoot, ".github"));
+    if (githubDir && githubDir.isDirectory() && !githubDir.isSymbolicLink()) {
+      selected.add("copilot");
+    }
+  } else {
+    for (const part of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+      if (!valid.has(part)) {
+        throw new Error(`未知适配器 "${part}"，可选: auto, all, none, claude, cursor, copilot`);
+      }
+      selected.add(part);
+    }
+  }
+
+  if (opts["no-claude-md"] && !opts["with-claude-md"]) {
+    selected.delete("claude");
+  }
+  if (opts["with-claude-md"]) {
+    selected.add("claude");
+  }
+  return selected;
+}
+
 function main() {
-  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "project-id"]));
+  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "project-id", "adapters"]));
   const targetRoot = path.resolve(opts.target || process.cwd());
   const projectId = opts["project-id"] || toProjectId(path.basename(targetRoot));
+  let selectedAdapters;
+  try {
+    selectedAdapters = resolveAdapterSelection(opts.adapters, targetRoot, opts);
+  } catch (err) {
+    console.error(`ERROR: ${err.message}`);
+    process.exit(1);
+  }
 
   if (!PROJECT_ID_RE.test(projectId)) {
     console.error(`ERROR: 无效 projectId "${projectId}"，必须匹配 ^[a-z0-9]+(?:-[a-z0-9]+)*$`);
@@ -212,6 +272,13 @@ function main() {
     agentsMergeSuggestion: null,
     claudeEntryGap: false,
     claudeMerged: false,
+    adapters: {
+      selected: [...selectedAdapters],
+      created: [],
+      updated: [],
+      kept: [],
+      gaps: [],
+    },
     skillCopy: "not-requested",
     skillDiffs: [],
   };
@@ -294,8 +361,8 @@ function main() {
     }
   }
 
-  // 5b. 默认排他生成极简 CLAUDE.md 薄指针（指向 @AGENTS.md；传 --no-claude-md 跳过；--with-claude-md 保持兼容）
-  if (!opts["no-claude-md"] || opts["with-claude-md"]) {
+  // 5b. 多客户端薄指针投影（Adapter Matrix：CLAUDE.md / .cursor/rules/awp.mdc / .github/copilot-instructions.md）
+  if (selectedAdapters.has("claude")) {
     const claudeMdPath = path.join(targetRoot, "CLAUDE.md");
     const claudeStatus = ensureFileFromBuffer(
       claudeMdPath,
@@ -303,7 +370,9 @@ function main() {
       Buffer.from(CLAUDE_POINTER_CONTENT, "utf8"),
       report,
     );
-    if (claudeStatus === "kept") {
+    if (claudeStatus === "created") {
+      report.adapters.created.push("CLAUDE.md");
+    } else if (claudeStatus === "kept") {
       const existingClaude = readFileBufferChecked(claudeMdPath).text;
       if (!hasClaudePointerHints(existingClaude)) {
         if (opts["merge-agents"]) {
@@ -311,8 +380,75 @@ function main() {
           const merged = trimmed ? `${trimmed}\n\n${CLAUDE_MERGE_SNIPPET}\n` : `${CLAUDE_MERGE_SNIPPET}\n`;
           writeUtf8NoBom(claudeMdPath, merged);
           report.claudeMerged = true;
+          report.adapters.updated.push("CLAUDE.md");
         } else {
           report.claudeEntryGap = true;
+          report.adapters.kept.push("CLAUDE.md");
+          report.adapters.gaps.push("CLAUDE.md");
+        }
+      } else {
+        report.adapters.kept.push("CLAUDE.md");
+      }
+    }
+  }
+
+  if (selectedAdapters.has("cursor")) {
+    const cursorDir = path.join(targetRoot, ".cursor");
+    const cursorRulesDir = path.join(cursorDir, "rules");
+    if (ensureDirSafe(cursorDir, ".cursor", report) && ensureDirSafe(cursorRulesDir, ".cursor/rules", report)) {
+      const mdcPath = path.join(cursorRulesDir, "awp.mdc");
+      const mdcRel = ".cursor/rules/awp.mdc";
+      const mdcStatus = ensureFileFromBuffer(mdcPath, mdcRel, Buffer.from(CURSOR_RULE_CONTENT, "utf8"), report);
+      if (mdcStatus === "created") {
+        report.adapters.created.push(mdcRel);
+      } else if (mdcStatus === "kept") {
+        const existingMdc = readFileBufferChecked(mdcPath).text;
+        if (report.mode === "upgrade" && hasAgentsPointerHints(existingMdc) && existingMdc !== CURSOR_RULE_CONTENT) {
+          writeUtf8NoBom(mdcPath, CURSOR_RULE_CONTENT);
+          const keptIdx = report.kept.lastIndexOf(mdcRel);
+          if (keptIdx !== -1) report.kept.splice(keptIdx, 1);
+          report.updated.push(mdcRel);
+          report.adapters.updated.push(mdcRel);
+        } else if (!hasAgentsPointerHints(existingMdc)) {
+          report.adapters.kept.push(mdcRel);
+          report.adapters.gaps.push(mdcRel);
+        } else {
+          report.adapters.kept.push(mdcRel);
+        }
+      }
+    }
+  }
+
+  if (selectedAdapters.has("copilot")) {
+    const githubDir = path.join(targetRoot, ".github");
+    if (ensureDirSafe(githubDir, ".github", report)) {
+      const copilotPath = path.join(githubDir, "copilot-instructions.md");
+      const copilotRel = ".github/copilot-instructions.md";
+      const copilotStatus = ensureFileFromBuffer(
+        copilotPath,
+        copilotRel,
+        Buffer.from(COPILOT_INSTRUCTIONS_CONTENT, "utf8"),
+        report,
+      );
+      if (copilotStatus === "created") {
+        report.adapters.created.push(copilotRel);
+      } else if (copilotStatus === "kept") {
+        const existingCopilot = readFileBufferChecked(copilotPath).text;
+        if (!hasAgentsPointerHints(existingCopilot)) {
+          if (opts["merge-agents"]) {
+            const trimmed = existingCopilot.replace(/\s+$/, "");
+            const merged = trimmed ? `${trimmed}\n\n${COPILOT_MERGE_SNIPPET}\n` : `${COPILOT_MERGE_SNIPPET}\n`;
+            writeUtf8NoBom(copilotPath, merged);
+            const keptIdx = report.kept.lastIndexOf(copilotRel);
+            if (keptIdx !== -1) report.kept.splice(keptIdx, 1);
+            report.updated.push(copilotRel);
+            report.adapters.updated.push(copilotRel);
+          } else {
+            report.adapters.kept.push(copilotRel);
+            report.adapters.gaps.push(copilotRel);
+          }
+        } else {
+          report.adapters.kept.push(copilotRel);
         }
       }
     }
@@ -354,6 +490,10 @@ function main() {
     }
     if (report.claudeEntryGap) {
       console.log("- CLAUDE.md 入口差异: 已保留原文件，缺少 @AGENTS.md 指针（可传 --merge-agents 追加）。");
+    }
+    const nonClaudeGaps = report.adapters.gaps.filter((g) => g !== "CLAUDE.md");
+    if (nonClaudeGaps.length > 0) {
+      console.log(`- 其他适配器入口差异: ${nonClaudeGaps.join(", ")} 缺少 AGENTS.md 指针（可传 --merge-agents 追加）。`);
     }
     if (report.skillDiffs.length > 0) {
       console.log(`- Skill 差异文件 (${report.skillDiffs.length}): ${report.skillDiffs.join(", ")}`);

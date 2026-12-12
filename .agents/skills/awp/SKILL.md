@@ -20,8 +20,8 @@ description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace 
 
 | 用户指令 / 命令 | 核心操作 | 参考或脚本 |
 | --- | --- | --- |
-| 初始化项目 / 接入当前项目 | 排他建立或补齐 `.awp/`、`.agents/skills/`、含自动托管规则的 `AGENTS.md` 与 `CLAUDE.md` 薄指针（支持 `--no-autopilot` / `--no-claude-md` / `--merge-agents`） | [init.mjs](scripts/init.mjs) / [无损接入](references/INITIALIZE.md) |
-| 恢复最小上下文 / 开关托管 | 输出 `TASK`、`HANDOFF`、`memory/INDEX.md` 与工作树差异摘要；查看或切换 `autopilot` 开关 | [context.mjs](scripts/context.mjs) / [cli.mjs](scripts/cli.mjs) |
+| 初始化项目 / 接入或升级工作区 | 排他建立/升级 `.awp/`、`.agents/skills/`、`AGENTS.md` 与多客户端薄指针（支持 `--adapters auto\|all\|none` / `awp adapt`） | [init.mjs](scripts/init.mjs) / [无损接入](references/INITIALIZE.md) |
+| 恢复最小上下文 / 开关托管 / 隐形快照 | 输出最小上下文；查看/切换 `autopilot`；用 `awp checkpoint` 留隐形 Git 快照防改坏 | [context.mjs](scripts/context.mjs) / [checkpoint.mjs](scripts/checkpoint.mjs) |
 | 开始任务 / 保存进度 / 交接 / 继续 | 归档旧任务、对齐方向建新任务、写五字段精简交接或对照工作树恢复 | [工作流细则](references/WORKFLOWS.md) |
 | 验收任务 / 检查项目 | 复跑验收并归档重算链接，或校验 Schema、`autopilot`、无 BOM、大小写与相对链接 | [archive.mjs](scripts/archive.mjs) / [check.mjs](scripts/check.mjs) |
 
@@ -35,7 +35,7 @@ description: "Maintains a file-based Agent Workspace Protocol (.awp/) workspace 
 | **AWP 加载技能**（按名称或直接传路径） | `node <skill>/scripts/skill.mjs load <name\|path> [--source <dir>]` |
 | 搜索 / 包装无 SKILL.md 的裸目录 | `node <skill>/scripts/skill.mjs search <关键词>` · `wrap <目录>` |
 | 创建 / 盘点 / 体检技能 | `node <skill>/scripts/skill.mjs new <name>` · `list` · `check [name\|path]` |
-| 增量同步 / 引入项目 / 一致性 / 便携包 | `sync [name]` · `add <name\|path> --target <项目>` · `doctor` · `bundle` |
+| 增量同步 / 引入或直装压缩包 / 一致性 / 便携包 | `sync [name]` · `add <name\|path\|zip> --target <项目>` · `doctor` · `bundle` |
 
 ## 脚本与降级说明
 

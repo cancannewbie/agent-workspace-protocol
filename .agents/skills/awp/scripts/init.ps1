@@ -1,6 +1,7 @@
 ﻿param(
   [string]$Target,
   [string]$ProjectId,
+  [string]$Adapters = 'auto',
   [switch]$NoAutopilot,
   [switch]$NoClaudeMd,
   [switch]$CopySkill,
@@ -29,6 +30,7 @@ if (-not $NoNode) {
     if ($nodeMajor -ge 18) {
       $nodeArgs = @($initJs, '--target', $effectiveTarget)
       if ($ProjectId) { $nodeArgs += @('--project-id', $ProjectId) }
+      if ($Adapters -and $Adapters -ne 'auto') { $nodeArgs += @('--adapters', $Adapters) }
       if ($NoAutopilot) { $nodeArgs += '--no-autopilot' }
       if ($NoClaudeMd) { $nodeArgs += '--no-claude-md' }
       if ($CopySkill) { $nodeArgs += '--copy-skill' }
@@ -254,9 +256,46 @@ if ((-not $agentsCreated) -and $isUpgrade) {
   Upgrade-AgentsAutopilot -AgentsPath $targetAgentsPath -TemplateAgentsPath $tplAgentsPath
 }
 
-if (-not $NoClaudeMd) {
+$adapterRaw = if ($Adapters) { $Adapters.Trim().ToLowerInvariant() } else { 'auto' }
+$useClaudeAdapter = $false
+$useCursorAdapter = $false
+$useCopilotAdapter = $false
+if ($adapterRaw -eq 'all') {
+  $useClaudeAdapter = $true; $useCursorAdapter = $true; $useCopilotAdapter = $true
+} elseif ($adapterRaw -eq 'auto') {
+  $useClaudeAdapter = $true
+  $cursorCheck = Get-Item -LiteralPath (Join-Path $effectiveTarget '.cursor') -Force -ErrorAction SilentlyContinue
+  if ($cursorCheck -and $cursorCheck.PSIsContainer -and (-not ($cursorCheck.Attributes -band [System.IO.FileAttributes]::ReparsePoint))) { $useCursorAdapter = $true }
+  $githubCheck = Get-Item -LiteralPath (Join-Path $effectiveTarget '.github') -Force -ErrorAction SilentlyContinue
+  if ($githubCheck -and $githubCheck.PSIsContainer -and (-not ($githubCheck.Attributes -band [System.IO.FileAttributes]::ReparsePoint))) { $useCopilotAdapter = $true }
+} elseif ($adapterRaw -ne 'none') {
+  foreach ($part in ($adapterRaw -split ',')) {
+    $p = $part.Trim()
+    if ($p -eq 'claude') { $useClaudeAdapter = $true }
+    elseif ($p -eq 'cursor') { $useCursorAdapter = $true }
+    elseif ($p -eq 'copilot') { $useCopilotAdapter = $true }
+  }
+}
+if ($NoClaudeMd) { $useClaudeAdapter = $false }
+
+if ($useClaudeAdapter) {
   $claudeText = "# Claude Code 入口`n`n请直接遵循 @AGENTS.md（[AGENTS.md](AGENTS.md)）中的 AWP 入口与无感自动托管规则。`n"
   $null = Write-ExclusiveBytes -FilePath (Join-Path $effectiveTarget 'CLAUDE.md') -Bytes ($utf8NoBom.GetBytes($claudeText))
+}
+if ($useCursorAdapter) {
+  $cursorDir = Join-Path $effectiveTarget '.cursor'
+  $cursorRulesDir = Join-Path $cursorDir 'rules'
+  if ((Ensure-DirSafe $cursorDir) -and (Ensure-DirSafe $cursorRulesDir)) {
+    $cursorText = "---`ndescription: AWP (Agent Workspace Protocol) entry pointer`nalwaysApply: true`n---`n`n请直接遵循项目根目录的 [AGENTS.md](../../AGENTS.md) 中的 AWP 入口与无感自动托管规则。`n"
+    $null = Write-ExclusiveBytes -FilePath (Join-Path $cursorRulesDir 'awp.mdc') -Bytes ($utf8NoBom.GetBytes($cursorText))
+  }
+}
+if ($useCopilotAdapter) {
+  $githubDir = Join-Path $effectiveTarget '.github'
+  if (Ensure-DirSafe $githubDir) {
+    $copilotText = "# GitHub Copilot 入口`n`n请直接遵循项目根目录的 [AGENTS.md](../AGENTS.md) 中的 AWP 入口与无感自动托管规则。`n"
+    $null = Write-ExclusiveBytes -FilePath (Join-Path $githubDir 'copilot-instructions.md') -Bytes ($utf8NoBom.GetBytes($copilotText))
+  }
 }
 
 if ($skillsReady -and ($CopySkill -or ($isUpgrade -and $hasExistingSkillDir))) {

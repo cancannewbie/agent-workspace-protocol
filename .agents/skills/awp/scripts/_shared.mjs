@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 
 export const PROJECT_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -14,7 +15,7 @@ export const AUTOPILOT_RULE_LINES = [
   "当 `.awp/workspace.json` 中 `autopilot` 不为 `false` 时，用户无需提及 AWP，全程自动遵循以下规则（`false` 时退回手动模式）：",
   "1. **自动接力与主动询问（不读全量记忆）**：新对话或切换智能体时，先静默读 `workspace.json`、`TASK.md`、`HANDOFF.md` 与 `memory/INDEX.md`（禁止批量读 `.awp/memory/*.md` 正文或 `.awp/archive/`，仅命中索引「何时读取」时单点按需读取；涉及方向与阶段时补读 [PROJECT](.awp/PROJECT.md) 与 [PLAN](.awp/PLAN.md)）。若存在未完成任务且用户开场为打招呼、问现状或宽泛表述，先用 2~3 行简报当前进度与下一步并**主动询问是否继续当前任务还是开启新任务**；若用户直接给出具体指令，则结合工作树实况判断续接或先简短确认切换。",
   "2. **写前拆清单与阶段落盘（抗中途中断）**：纯问答/只读查看/无新结论时零写入；接到自然语言实质需求时，**改动业务代码前先将目标拆解为可勾选执行清单（`- [ ]`）与验收条件落盘到 `TASK.md` 及初始 `HANDOFF.md`**（简单改动 1~2 项即可，无需等待审批），随后严格按清单逐项执行，每完成一项即勾选 `- [x]` 并刷新精简 5 要素 `HANDOFF.md`（每项 1~2 行，禁流水账），防止中途额度耗尽丢失进度；跨任务可复用约定与结论自动写入 `.awp/memory/` 并登记索引。",
-  "3. **自动流转**：验收全部通过后自动标记完成，新任务开始前先归档已完成任务；有写入时在回复末尾附 1 行轻量状态（如 `[AWP] TASK-001 进行中 · 已更新交接`），无写入则保持静默。",
+  "3. **自动流转与安全闸门**：验收全部通过后自动标记完成，新任务开始前先归档已完成任务；遇不可逆高危操作（删库、强推、改鉴权/线上配置或 `workspace.json` `safetyGates` 指定项）须先向用户确认，高风险改动前建议用 `awp checkpoint create` 留隐形快照；有写入时在回复末尾附 1 行轻量状态（如 `[AWP] TASK-001 进行中 · 已更新交接`），无写入则保持静默。",
   "4. **技能自动路由（默认项目内管理）**：当用户在对话中提到**安装**、加载、搜索、引入、同步或管理技能（无需提及 AWP）时，优先通过 AWP 技能管理链路（`awp skill add/load/search/wrap/sync` 或 `.agents/skills/awp/scripts/skill.mjs`）处理；**安装/引入技能（含本地目录或压缩包）默认一律落盘到当前项目 `.agents/skills/<name>/`**，**禁止**在用户未明确要求“全局安装”时只安装到 `~/.codex/skills/`、`~/.claude/skills/` 等客户端私有全局目录，也**不得**因全局目录已有同名技能而跳过项目内安装，确保多智能体切换可共享。",
 ];
 
@@ -39,6 +40,33 @@ export const CLAUDE_MERGE_SNIPPET = [
   "",
   "请直接遵循 @AGENTS.md（[AGENTS.md](AGENTS.md)）中的 AWP 入口与无感自动托管规则。",
 ].join("\n");
+
+export const CURSOR_RULE_CONTENT = [
+  "---",
+  "description: AWP (Agent Workspace Protocol) entry pointer",
+  "alwaysApply: true",
+  "---",
+  "",
+  "请直接遵循项目根目录的 [AGENTS.md](../../AGENTS.md) 中的 AWP 入口与无感自动托管规则。",
+  "",
+].join("\n");
+
+export const COPILOT_INSTRUCTIONS_CONTENT = [
+  "# GitHub Copilot 入口",
+  "",
+  "请直接遵循项目根目录的 [AGENTS.md](../AGENTS.md) 中的 AWP 入口与无感自动托管规则。",
+  "",
+].join("\n");
+
+export const COPILOT_MERGE_SNIPPET = [
+  "## AWP 入口",
+  "",
+  "请直接遵循项目根目录的 [AGENTS.md](../AGENTS.md) 中的 AWP 入口与无感自动托管规则。",
+].join("\n");
+
+export function hasAgentsPointerHints(text) {
+  return text.includes("AGENTS.md") || text.includes(".awp/workspace.json");
+}
 
 /**
  * Parse CLI arguments with explicit value flags and boolean flags.
@@ -748,4 +776,129 @@ export function discoverSkillsInDir(dirPath, { maxDepth = 3 } = {}) {
   visit(resolvedRoot, 0);
   found.sort((a, b) => a.name.localeCompare(b.name) || a.dir.localeCompare(b.dir));
   return found;
+}
+
+/**
+ * Extract a .zip archive safely without external dependencies (supports Stored=0 and Deflate=8).
+ * Blocks Zip Slip traversal and skips symbolic links and macOS metadata entries.
+ */
+export function extractZipSafe(zipPath, destDir) {
+  const buf = fs.readFileSync(zipPath);
+  const absDest = path.resolve(destDir);
+  fs.mkdirSync(absDest, { recursive: true });
+
+  // Locate End of Central Directory (0x06054b50) within trailing 64KB
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - 22; i >= minOffset; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = buf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === buf.length) {
+        eocdOffset = i;
+        break;
+      }
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error(`无效或损坏的 ZIP 压缩包（未找到 EOCD 标记）: ${zipPath}`);
+  }
+
+  const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  const cdSize = buf.readUInt32LE(eocdOffset + 12);
+  if (cdOffset + cdSize > eocdOffset) {
+    throw new Error(`无效 ZIP 中央目录偏移: ${zipPath}`);
+  }
+
+  const extractedFiles = [];
+  const skippedSymlinks = [];
+  let ptr = cdOffset;
+
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (ptr + 46 > buf.length || buf.readUInt32LE(ptr) !== 0x02014b50) {
+      throw new Error(`无效 ZIP 中央目录条目 #${idx}: ${zipPath}`);
+    }
+    const flags = buf.readUInt16LE(ptr + 8);
+    const method = buf.readUInt16LE(ptr + 10);
+    const compSize = buf.readUInt32LE(ptr + 20);
+    const uncompSize = buf.readUInt32LE(ptr + 24);
+    const nameLen = buf.readUInt16LE(ptr + 28);
+    const extraLen = buf.readUInt16LE(ptr + 30);
+    const commentLen = buf.readUInt16LE(ptr + 32);
+    const extAttrs = buf.readUInt32LE(ptr + 38);
+    const localHeaderOffset = buf.readUInt32LE(ptr + 42);
+
+    const nameBytes = buf.subarray(ptr + 46, ptr + 46 + nameLen);
+    const useUtf8 = (flags & 0x0800) !== 0;
+    const rawEntryName = nameBytes.toString(useUtf8 ? "utf8" : "utf8");
+    ptr += 46 + nameLen + extraLen + commentLen;
+
+    if (rawEntryName.includes("\0")) {
+      throw new Error(`检测到非法空字节路径，已拒绝解压: ${rawEntryName}`);
+    }
+    const normalizedRel = rawEntryName.replace(/\\/g, "/");
+    if (
+      normalizedRel.startsWith("/") ||
+      /^[a-zA-Z]:/.test(normalizedRel) ||
+      normalizedRel.split("/").some((seg) => seg === "..")
+    ) {
+      throw new Error(`检测到路径穿越风险 (Zip Slip)，已拒绝解压: ${rawEntryName}`);
+    }
+
+    const cleanParts = normalizedRel.split("/").filter((seg) => seg && seg !== ".");
+    if (cleanParts.length === 0) continue;
+    if (cleanParts[0] === "__MACOSX") continue;
+
+    const targetPath = path.resolve(absDest, ...cleanParts);
+    const relCheck = path.relative(absDest, targetPath);
+    if (!relCheck || relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+      throw new Error(`检测到越界解压路径，已拒绝: ${rawEntryName}`);
+    }
+
+    // Check Unix symlink bit (0o120000) in upper 16 bits of external attributes
+    const unixMode = (extAttrs >>> 16) & 0o170000;
+    if (unixMode === 0o120000) {
+      skippedSymlinks.push(cleanParts.join("/"));
+      continue;
+    }
+
+    if (normalizedRel.endsWith("/")) {
+      fs.mkdirSync(targetPath, { recursive: true });
+      continue;
+    }
+
+    if ((flags & 0x0001) !== 0) {
+      throw new Error(`暂不支持加密 ZIP 条目: ${rawEntryName}`);
+    }
+    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error(`无效 ZIP 本地文件头: ${rawEntryName}`);
+    }
+
+    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > buf.length) {
+      throw new Error(`ZIP 条目数据截断: ${rawEntryName}`);
+    }
+    const compressedSlice = buf.subarray(dataStart, dataEnd);
+
+    let fileData;
+    if (method === 0) {
+      fileData = compressedSlice;
+    } else if (method === 8) {
+      fileData = zlib.inflateRawSync(compressedSlice);
+    } else {
+      throw new Error(`不支持的 ZIP 压缩方式 (method=${method}): ${rawEntryName}`);
+    }
+    if (fileData.length !== uncompSize) {
+      throw new Error(`ZIP 解压大小校验不符 (${rawEntryName}): 期望 ${uncompSize}，实际 ${fileData.length}`);
+    }
+
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, fileData);
+    extractedFiles.push(cleanParts.join("/"));
+  }
+
+  return { extractedFiles, skippedSymlinks };
 }

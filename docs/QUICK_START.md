@@ -71,6 +71,10 @@ npx --yes github:cancannewbie/agent-workspace-protocol install --force
 
 ### 无感自动托管与冷启动上下文
 
+- **多客户端薄指针适配与隐形快照（`v0.5.0`）**：
+  - `awp init --adapters all`（或独立运行 `awp adapt --target .`）：基于唯一规则源 `AGENTS.md` 一键生成 `CLAUDE.md`、`.cursor/rules/awp.mdc` 与 `.github/copilot-instructions.md` 薄指针；`auto` 模式下检测到 `.cursor/` 或 `.github/` 目录也会自动补齐；
+  - `awp skill add ./my-skill.zip --target .`：直接从 `.zip` 压缩包把技能安装进项目 `.agents/skills/<name>/`（内置路径穿越安全校验）；
+  - `awp checkpoint create | list | restore | prune`：不污染 `git log` 与 `stash list` 的隐形 Git 时间胶囊，高风险修改前随时留档、改坏随时无损回滚。
 - **开箱即用（零提及全程托管）**：初始化一次后无需再提 AWP，日常对话中智能体会自动按三档价值闸门维护 `TASK.md`、`HANDOFF.md` 与 `memory/INDEX.md`（纯问答零写入、动代码前先拆可勾选执行清单（`- [ ]`）落盘并逐项勾选刷新检查点，额度耗尽或中途中断后新智能体可无损接替，跨任务硬知识才入记忆）；新对话或切换智能体若存在未完成任务且开场宽泛，会主动简报并询问是否继续；对话中提到安装/加载/搜索/管理技能时会自动走 `awp skill` 管理链路，且默认安装到当前项目 `.agents/skills/`（禁止擅自只装全局或因全局已有同名而跳过项目安装）。
 - **随时开关**：运行 `awp autopilot status | on | off`（或对话直接说“暂停/开启 AWP 自动托管”）。
 - **最小上下文恢复（不重读完整记忆）**：运行 `awp context --target <项目目录>` 一次查看 `TASK`、`HANDOFF`、`memory/INDEX.md` 索引与 Git 工作树变更摘要（绝不批量展开 `.awp/memory/*.md` 正文）。

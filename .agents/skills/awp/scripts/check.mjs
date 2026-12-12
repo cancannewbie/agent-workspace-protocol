@@ -115,6 +115,12 @@ function main() {
       } else {
         info.autopilot = ws.autopilot !== false;
       }
+      if (
+        ws.safetyGates !== undefined &&
+        (!Array.isArray(ws.safetyGates) || ws.safetyGates.some((g) => typeof g !== "string"))
+      ) {
+        errors.push("workspace.json safetyGates 必须为字符串数组");
+      }
     } catch (err) {
       errors.push(`workspace.json 不是合法 JSON: ${err.message}`);
     }

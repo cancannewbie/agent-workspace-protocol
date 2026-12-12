@@ -7,6 +7,7 @@ TEMPLATE_DIR="$SKILL_DIR/templates/minimal"
 
 TARGET_ARG=""
 PROJECT_ID=""
+ADAPTERS_ARG="auto"
 NO_AUTOPILOT=0
 NO_CLAUDE_MD=0
 COPY_SKILL=0
@@ -27,6 +28,12 @@ while [ "$#" -gt 0 ]; do
       PROJECT_ID="$1"
       ;;
     --project-id=*) PROJECT_ID="${1#--project-id=}" ;;
+    --adapters)
+      shift
+      [ "$#" -gt 0 ] || { echo "ERROR: --adapters requires a value" >&2; exit 1; }
+      ADAPTERS_ARG="$1"
+      ;;
+    --adapters=*) ADAPTERS_ARG="${1#--adapters=}" ;;
     --no-autopilot) NO_AUTOPILOT=1 ;;
     --no-claude-md) NO_CLAUDE_MD=1 ;;
     --copy-skill) COPY_SKILL=1 ;;
@@ -60,6 +67,7 @@ if [ "$NO_NODE" -eq 0 ] && command -v node >/dev/null 2>&1; then
   if [ "$NODE_MAJOR" -ge 18 ]; then
     set -- --target "$TARGET_DIR"
     [ -n "$PROJECT_ID" ] && set -- "$@" --project-id "$PROJECT_ID"
+    [ "$ADAPTERS_ARG" != "auto" ] && set -- "$@" --adapters "$ADAPTERS_ARG"
     [ "$NO_AUTOPILOT" -eq 1 ] && set -- "$@" --no-autopilot
     [ "$NO_CLAUDE_MD" -eq 1 ] && set -- "$@" --no-claude-md
     [ "$COPY_SKILL" -eq 1 ] && set -- "$@" --copy-skill
@@ -238,13 +246,68 @@ if [ "$CREATED" -eq "$PREV_CREATED" ] && [ "$IS_UPGRADE" -eq 1 ]; then
   upgrade_agents_autopilot "$TARGET_DIR/AGENTS.md" "$TEMPLATE_DIR/AGENTS.md"
 fi
 
-if [ "$NO_CLAUDE_MD" -eq 0 ]; then
+USE_CLAUDE=0
+USE_CURSOR=0
+USE_COPILOT=0
+ADAPTER_NORM=$(printf '%s' "$ADAPTERS_ARG" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+case "$ADAPTER_NORM" in
+  all) USE_CLAUDE=1; USE_CURSOR=1; USE_COPILOT=1 ;;
+  auto)
+    USE_CLAUDE=1
+    [ -d "$TARGET_DIR/.cursor" ] && [ ! -L "$TARGET_DIR/.cursor" ] && USE_CURSOR=1
+    [ -d "$TARGET_DIR/.github" ] && [ ! -L "$TARGET_DIR/.github" ] && USE_COPILOT=1
+    ;;
+  none) ;;
+  *)
+    for p in $(printf '%s' "$ADAPTER_NORM" | tr ',' ' '); do
+      case "$p" in
+        claude) USE_CLAUDE=1 ;;
+        cursor) USE_CURSOR=1 ;;
+        copilot) USE_COPILOT=1 ;;
+      esac
+    done
+    ;;
+esac
+[ "$NO_CLAUDE_MD" -eq 1 ] && USE_CLAUDE=0
+
+if [ "$USE_CLAUDE" -eq 1 ]; then
   CLAUDE_PATH="$TARGET_DIR/CLAUDE.md"
   if [ ! -e "$CLAUDE_PATH" ] && [ ! -L "$CLAUDE_PATH" ]; then
     write_exclusive_text "$CLAUDE_PATH" <<'EOF' || true
 # Claude Code 入口
 
 请直接遵循 @AGENTS.md（[AGENTS.md](AGENTS.md)）中的 AWP 入口与无感自动托管规则。
+EOF
+  else
+    KEPT=$((KEPT + 1))
+  fi
+fi
+
+if [ "$USE_CURSOR" -eq 1 ]; then
+  mkdir -p "$TARGET_DIR/.cursor/rules"
+  CURSOR_PATH="$TARGET_DIR/.cursor/rules/awp.mdc"
+  if [ ! -e "$CURSOR_PATH" ] && [ ! -L "$CURSOR_PATH" ]; then
+    write_exclusive_text "$CURSOR_PATH" <<'EOF' || true
+---
+description: AWP (Agent Workspace Protocol) entry pointer
+alwaysApply: true
+---
+
+请直接遵循项目根目录的 [AGENTS.md](../../AGENTS.md) 中的 AWP 入口与无感自动托管规则。
+EOF
+  else
+    KEPT=$((KEPT + 1))
+  fi
+fi
+
+if [ "$USE_COPILOT" -eq 1 ]; then
+  mkdir -p "$TARGET_DIR/.github"
+  COPILOT_PATH="$TARGET_DIR/.github/copilot-instructions.md"
+  if [ ! -e "$COPILOT_PATH" ] && [ ! -L "$COPILOT_PATH" ]; then
+    write_exclusive_text "$COPILOT_PATH" <<'EOF' || true
+# GitHub Copilot 入口
+
+请直接遵循项目根目录的 [AGENTS.md](../AGENTS.md) 中的 AWP 入口与无感自动托管规则。
 EOF
   else
     KEPT=$((KEPT + 1))

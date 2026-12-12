@@ -16,7 +16,7 @@ import {
 import { SKILL_ROOT, detectClientTargets } from "./install.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_VERSION = "0.4.1";
+const CLI_VERSION = "0.5.0";
 
 function printHelp() {
   console.log(`AWP CLI v${CLI_VERSION} (零依赖跨平台入口)
@@ -25,7 +25,9 @@ function printHelp() {
   awp <command> [options]
 
 命令:
-  init       无损初始化或接入工作区 (转发 init.mjs)
+  init       无损初始化或升级工作区 (转发 init.mjs)
+  adapt      一键投影多客户端薄指针 (CLAUDE.md / .cursor/rules/awp.mdc / copilot-instructions.md)
+  checkpoint 隐形 Git 时间胶囊 (create | list | restore | prune)
   context    输出最小冷启动上下文（含 INDEX.md 与工作树状态，绝不展开记忆正文）
   autopilot  查看或切换无感自动托管开关 (status | on | off)
   check      校验工作区结构、Schema、ID 一致性、大小写与相对链接 (转发 check.mjs)
@@ -255,6 +257,12 @@ function main() {
 
   const rest = args.slice(1);
   if (cmd === "init") return forwardScript("init.mjs", rest);
+  if (cmd === "adapt") {
+    const hasAdaptersFlag = rest.some((a) => a === "--adapters" || a.startsWith("--adapters="));
+    const adaptArgs = hasAdaptersFlag ? rest : ["--adapters", "all", ...rest];
+    return forwardScript("init.mjs", adaptArgs);
+  }
+  if (cmd === "checkpoint") return forwardScript("checkpoint.mjs", rest);
   if (cmd === "context") return forwardScript("context.mjs", rest);
   if (cmd === "autopilot") return runAutopilot(rest);
   if (cmd === "check") return forwardScript("check.mjs", rest);
