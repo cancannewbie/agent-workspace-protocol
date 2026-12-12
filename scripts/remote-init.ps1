@@ -3,7 +3,10 @@ param(
   [string]$Ref,
   [string]$Target,
   [string]$ProjectId,
-  [switch]$CopySkill,
+  [string]$Adapters = 'auto',
+  [switch]$NoCopySkill,
+  [switch]$NoHooks,
+  [switch]$LocalState,
   [switch]$NoAutopilot,
   [switch]$NoClaudeMd,
   [switch]$NoNode
@@ -15,7 +18,10 @@ $effectiveRepo = if ($Repo) { $Repo } elseif ($env:AWP_REPO) { $env:AWP_REPO } e
 $effectiveRef = if ($Ref) { $Ref } elseif ($env:AWP_REF) { $env:AWP_REF } else { 'main' }
 $effectiveTarget = if ($Target) { $Target } elseif ($env:AWP_TARGET) { $env:AWP_TARGET } else { (Get-Location).Path }
 $effectiveProjectId = if ($ProjectId) { $ProjectId } elseif ($env:AWP_PROJECT_ID) { $env:AWP_PROJECT_ID } else { $null }
-$useCopySkill = $CopySkill -or ($env:AWP_COPY_SKILL -eq '1')
+$effectiveAdapters = if ($Adapters -and $Adapters -ne 'auto') { $Adapters } elseif ($env:AWP_ADAPTERS) { $env:AWP_ADAPTERS } else { 'auto' }
+$useCopySkill = (-not $NoCopySkill) -and ($env:AWP_NO_COPY_SKILL -ne '1')
+$useAutoHooks = (-not $NoHooks) -and ($env:AWP_NO_HOOKS -ne '1')
+$useLocalState = $LocalState -or ($env:AWP_LOCAL_STATE -eq '1')
 $useNoAutopilot = $NoAutopilot -or ($env:AWP_NO_AUTOPILOT -eq '1')
 $useNoClaudeMd = $NoClaudeMd -or ($env:AWP_NO_CLAUDE_MD -eq '1')
 $useNoNode = $NoNode -or ($env:AWP_NO_NODE -eq '1')
@@ -52,7 +58,10 @@ try {
 
   $psArgs = @{ Target = $effectiveTarget }
   if ($effectiveProjectId) { $psArgs['ProjectId'] = $effectiveProjectId }
+  if ($effectiveAdapters -and $effectiveAdapters -ne 'auto') { $psArgs['Adapters'] = $effectiveAdapters }
   if ($useCopySkill) { $psArgs['CopySkill'] = $true }
+  if ($useAutoHooks) { $psArgs['AutoHooks'] = $true }
+  if ($useLocalState) { $psArgs['LocalState'] = $true }
   if ($useNoAutopilot) { $psArgs['NoAutopilot'] = $true }
   if ($useNoClaudeMd) { $psArgs['NoClaudeMd'] = $true }
   if ($useNoNode) { $psArgs['NoNode'] = $true }

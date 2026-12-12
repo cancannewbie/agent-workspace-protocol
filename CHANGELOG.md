@@ -10,6 +10,8 @@
   - 新增 [.agents/skills/awp/scripts/hooks.mjs](.agents/skills/awp/scripts/hooks.mjs)，支持 `SessionStart` 最小冷启动与 `Stop`/`PostTool` 崩溃自动记录 `journal.jsonl`、创建隐形 Git 快照与刷新 `HANDOFF.md`，支持向 `.claude/settings.json` 与 `.cursor/hooks.json` 无损安装/状态检查/卸载。
 - **规范定版 `AWP-007` ~ `AWP-009`**：
   - 新增 [AWP-007.md](specification/AWP-007.md)、[AWP-008.md](specification/AWP-008.md) 与 [AWP-009.md](specification/AWP-009.md)，升级 [specification/README.md](specification/README.md) 索引；新增 `T24` 与 `T25` 自动化端到端测试。
+- **一条命令全套启动与 Node.js 官方 LTS 自动检测**：
+  - 升级 [remote-init.sh](scripts/remote-init.sh)、[remote-init.ps1](scripts/remote-init.ps1)、[init.mjs](.agents/skills/awp/scripts/init.mjs)（新增 `--auto-hooks` / `--hooks`）、[init.sh](.agents/skills/awp/scripts/init.sh) 与 [init.ps1](.agents/skills/awp/scripts/init.ps1)：有 Node.js >= 18 时一条命令自动完成工作区、薄指针、项目内 Skill/MCP 与 Hooks 全套启动；未安装或低于 v18 时自动降级完成基础初始化并明确提示安装官方 LTS 版本（`https://nodejs.org/`）。
 
 ## [0.7.0] - 2026-12-12
 

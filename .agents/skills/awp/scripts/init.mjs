@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -228,13 +229,54 @@ function resolveAdapterSelection(adaptersOpt, targetRoot, opts) {
   return selected;
 }
 
+function resolveHooksSelection(hooksOpt, autoHooksFlag, targetRoot) {
+  if (!hooksOpt && !autoHooksFlag) {
+    return { mode: "none", clients: [] };
+  }
+  const raw = String(hooksOpt || "auto").trim().toLowerCase();
+  if (raw === "none") {
+    return { mode: "none", clients: [] };
+  }
+  if (raw === "all") {
+    return { mode: "all", clients: ["claude", "cursor"] };
+  }
+  if (raw === "auto") {
+    const clients = [];
+    const claudeDir = lstatSafe(path.join(targetRoot, ".claude"));
+    if (claudeDir && claudeDir.isDirectory() && !claudeDir.isSymbolicLink()) {
+      clients.push("claude");
+    }
+    const cursorDir = lstatSafe(path.join(targetRoot, ".cursor"));
+    if (cursorDir && cursorDir.isDirectory() && !cursorDir.isSymbolicLink()) {
+      clients.push("cursor");
+    }
+    return { mode: "auto", clients };
+  }
+  const valid = new Set(["claude", "cursor"]);
+  const clients = [];
+  for (const part of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+    if (!valid.has(part)) {
+      throw new Error(`未知 hooks 客户端 "${part}"，可选: auto, all, none, claude, cursor`);
+    }
+    clients.push(part);
+  }
+  return { mode: raw, clients: [...new Set(clients)] };
+}
+
 function main() {
-  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "project-id", "adapters"]));
+  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "project-id", "adapters", "hooks"]));
   const targetRoot = path.resolve(opts.target || process.cwd());
   const projectId = opts["project-id"] || toProjectId(path.basename(targetRoot));
   let selectedAdapters;
   try {
     selectedAdapters = resolveAdapterSelection(opts.adapters, targetRoot, opts);
+  } catch (err) {
+    console.error(`ERROR: ${err.message}`);
+    process.exit(1);
+  }
+  let hooksSelection;
+  try {
+    hooksSelection = resolveHooksSelection(opts.hooks, Boolean(opts["auto-hooks"]), targetRoot);
   } catch (err) {
     console.error(`ERROR: ${err.message}`);
     process.exit(1);
@@ -288,6 +330,13 @@ function main() {
     },
     skillCopy: "not-requested",
     skillDiffs: [],
+    hooks: {
+      mode: hooksSelection.mode,
+      installed: [],
+      kept: [],
+      skipped: [],
+    },
+    mcpScript: null,
   };
 
   if (pre.skipAwpBranch) {
@@ -483,6 +532,52 @@ function main() {
     copySkillPackage(targetRoot, report, { allowUpdate: report.mode === "upgrade" });
   }
 
+  const projectMcpPath = path.join(targetRoot, ".agents", "skills", "awp", "scripts", "mcp.mjs");
+  if (fs.existsSync(projectMcpPath)) {
+    report.mcpScript = ".agents/skills/awp/scripts/mcp.mjs";
+  }
+
+  // 6b. 可选自动挂载生命周期 Hooks（--auto-hooks / --hooks）
+  if (hooksSelection.mode !== "none") {
+    if (hooksSelection.clients.length === 0) {
+      report.hooks.skipped.push("no-client-dir-detected");
+    } else {
+      const hooksScript = fs.existsSync(path.join(targetRoot, ".agents", "skills", "awp", "scripts", "hooks.mjs"))
+        ? path.join(targetRoot, ".agents", "skills", "awp", "scripts", "hooks.mjs")
+        : path.join(__dirname, "hooks.mjs");
+      for (const client of hooksSelection.clients) {
+        const stRes = spawnSync(
+          process.execPath,
+          [hooksScript, "status", "--client", client, "--target", targetRoot, "--json"],
+          { encoding: "utf8" },
+        );
+        let alreadyInstalled = false;
+        if (stRes.status === 0 && stRes.stdout) {
+          try {
+            const stJson = JSON.parse(stRes.stdout);
+            alreadyInstalled = stJson.results?.[0]?.status === "installed";
+          } catch {
+            alreadyInstalled = false;
+          }
+        }
+        if (alreadyInstalled) {
+          report.hooks.kept.push(client);
+          continue;
+        }
+        const instRes = spawnSync(
+          process.execPath,
+          [hooksScript, "install", "--client", client, "--target", targetRoot, "--json"],
+          { encoding: "utf8" },
+        );
+        if (instRes.status === 0) {
+          report.hooks.installed.push(client);
+        } else {
+          report.conflicts.push(`Hooks (${client}) 安装失败: ${(instRes.stderr || instRes.stdout || "").trim()}`);
+        }
+      }
+    }
+  }
+
   if (opts.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
@@ -521,6 +616,16 @@ function main() {
     }
     if (report.skillDiffs.length > 0) {
       console.log(`- Skill 差异文件 (${report.skillDiffs.length}): ${report.skillDiffs.join(", ")}`);
+    }
+    if (report.hooks.installed.length > 0 || report.hooks.kept.length > 0) {
+      console.log(
+        `- 生命周期 Hooks (${report.hooks.mode}): 新增 [${report.hooks.installed.join(", ") || "无"}], 已有保留 [${report.hooks.kept.join(", ") || "无"}]`,
+      );
+    }
+    if (report.mcpScript) {
+      console.log(
+        `- 就绪提示: 已内置零依赖 CLI/MCP，可运行 \`node .agents/skills/awp/scripts/cli.mjs mcp config --client codex\` 生成 MCP 配置（无需提醒智能体即可自动托管）。`,
+      );
     }
   }
 }

@@ -1652,6 +1652,66 @@ async function main() {
     assert.equal(claudeClean.hooks, undefined);
   });
 
+  // T26 一条命令全套启动与 Node.js LTS 缺失降级提示
+  test("T26 一条命令全套启动与 Node.js LTS 缺失降级提示", async () => {
+    const fullDir = path.join(tmpRoot, "t26-full-bootstrap");
+    const claudeDir = path.join(fullDir, ".claude");
+    const cursorDir = path.join(fullDir, ".cursor");
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.mkdirSync(cursorDir, { recursive: true });
+    fs.writeFileSync(path.join(claudeDir, "settings.json"), JSON.stringify({ userCustom: 42 }, null, 2) + "\n", "utf8");
+
+    const r1 = JSON.parse(
+      runNode(INIT_JS, ["--target", fullDir, "--copy-skill", "--auto-hooks", "--json"]).stdout,
+    );
+    assert.equal(r1.mode, "init");
+    assert.equal(r1.mcpScript, ".agents/skills/awp/scripts/mcp.mjs");
+    assert.ok(fs.existsSync(path.join(fullDir, ".agents", "skills", "awp", "scripts", "mcp.mjs")));
+    assert.ok(r1.adapters.created.includes("CLAUDE.md"));
+    assert.ok(r1.adapters.created.includes(".cursor/rules/awp.mdc"));
+    assert.ok(r1.hooks.installed.includes("claude"));
+    assert.ok(r1.hooks.installed.includes("cursor"));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(claudeDir, "settings.json"), "utf8")).userCustom, 42);
+
+    const chk1 = JSON.parse(runNode(CHECK_JS, ["--target", fullDir, "--json"]).stdout);
+    assert.equal(chk1.ok, true, JSON.stringify(chk1.errors));
+
+    // 二次重跑同一条命令，无损进入 upgrade 且零新增/零重复写入
+    const snap = snapshotFiles(fullDir);
+    await sleep(1100);
+    const r2 = JSON.parse(
+      runNode(INIT_JS, ["--target", fullDir, "--copy-skill", "--auto-hooks", "--json"]).stdout,
+    );
+    assert.equal(r2.mode, "upgrade");
+    assert.equal(r2.created.length, 0);
+    assert.equal(r2.updated.length, 0);
+    assert.ok(r2.hooks.kept.includes("claude"));
+    assert.ok(r2.hooks.kept.includes("cursor"));
+    assert.deepEqual(snapshotFiles(fullDir), snap);
+
+    // 无 Node / 降级路径验证：应明确提示安装 Node.js 官方 LTS 且顺利完成基础初始化
+    const fallbackDir = path.join(tmpRoot, "t26-lts-prompt");
+    if (process.platform === "win32") {
+      const initPs1 = path.join(SCRIPTS_DIR, "init.ps1");
+      const rPs = spawnSync(
+        "powershell",
+        ["-ExecutionPolicy", "Bypass", "-File", initPs1, "-NoNode", "-Target", fallbackDir],
+        { encoding: "utf8" },
+      );
+      assert.equal(rPs.status, 0, rPs.stderr || rPs.stdout);
+      assert.ok(rPs.stdout.includes("https://nodejs.org/"));
+      assert.ok(rPs.stdout.includes("LTS"));
+    } else {
+      const initSh = path.join(SCRIPTS_DIR, "init.sh");
+      const rSh = spawnSync("sh", [initSh, "--no-node", "--target", fallbackDir], { encoding: "utf8" });
+      assert.equal(rSh.status, 0, rSh.stderr || rSh.stdout);
+      assert.ok(rSh.stdout.includes("https://nodejs.org/"));
+      assert.ok(rSh.stdout.includes("LTS"));
+    }
+    const chkFallback = JSON.parse(runNode(CHECK_JS, ["--target", fallbackDir, "--json"]).stdout);
+    assert.equal(chkFallback.ok, true, JSON.stringify(chkFallback.errors));
+  });
+
   let passed = 0;
   try {
     for (const t of tests) {

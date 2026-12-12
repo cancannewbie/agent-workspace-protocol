@@ -11,6 +11,8 @@ ADAPTERS_ARG="auto"
 NO_AUTOPILOT=0
 NO_CLAUDE_MD=0
 COPY_SKILL=0
+AUTO_HOOKS=0
+LOCAL_STATE=0
 NO_NODE=0
 EXTRA_ARGS=""
 
@@ -37,13 +39,15 @@ while [ "$#" -gt 0 ]; do
     --no-autopilot) NO_AUTOPILOT=1 ;;
     --no-claude-md) NO_CLAUDE_MD=1 ;;
     --copy-skill) COPY_SKILL=1 ;;
+    --auto-hooks) AUTO_HOOKS=1 ;;
+    --local-state) LOCAL_STATE=1 ;;
     --no-node) NO_NODE=1 ;;
     --merge-agents|--with-claude-md|--adopt-partial|--json)
       EXTRA_ARGS="$EXTRA_ARGS $1"
       ;;
     --help|-h)
       cat <<'EOF'
-Usage: init.sh [--target DIR] [--project-id ID] [--copy-skill] [--no-autopilot] [--no-claude-md] [--no-node]
+Usage: init.sh [--target DIR] [--project-id ID] [--adapters auto|all|none] [--copy-skill] [--auto-hooks] [--local-state] [--no-autopilot] [--no-claude-md] [--no-node]
 EOF
       exit 0
       ;;
@@ -57,26 +61,46 @@ done
 
 TARGET_DIR="${TARGET_ARG:-$(pwd)}"
 
-# Prefer Node.js >= 18 init.mjs when available unless --no-node is requested
-if [ "$NO_NODE" -eq 0 ] && command -v node >/dev/null 2>&1; then
+NODE_VER=""
+NODE_MAJOR=0
+if command -v node >/dev/null 2>&1; then
   NODE_VER=$(node -v 2>/dev/null || echo '')
   NODE_MAJOR=$(printf '%s' "$NODE_VER" | sed 's/^v//; s/\..*//')
   case "$NODE_MAJOR" in
     ''|*[!0-9]*) NODE_MAJOR=0 ;;
   esac
-  if [ "$NODE_MAJOR" -ge 18 ]; then
-    set -- --target "$TARGET_DIR"
-    [ -n "$PROJECT_ID" ] && set -- "$@" --project-id "$PROJECT_ID"
-    [ "$ADAPTERS_ARG" != "auto" ] && set -- "$@" --adapters "$ADAPTERS_ARG"
-    [ "$NO_AUTOPILOT" -eq 1 ] && set -- "$@" --no-autopilot
-    [ "$NO_CLAUDE_MD" -eq 1 ] && set -- "$@" --no-claude-md
-    [ "$COPY_SKILL" -eq 1 ] && set -- "$@" --copy-skill
-    for arg in $EXTRA_ARGS; do
-      set -- "$@" "$arg"
-    done
-    exec node "$SCRIPT_DIR/init.mjs" "$@"
-  fi
 fi
+
+# Prefer Node.js >= 18 init.mjs when available unless --no-node is requested
+if [ "$NO_NODE" -eq 0 ] && [ "$NODE_MAJOR" -ge 18 ]; then
+  set -- --target "$TARGET_DIR"
+  [ -n "$PROJECT_ID" ] && set -- "$@" --project-id "$PROJECT_ID"
+  [ "$ADAPTERS_ARG" != "auto" ] && set -- "$@" --adapters "$ADAPTERS_ARG"
+  [ "$NO_AUTOPILOT" -eq 1 ] && set -- "$@" --no-autopilot
+  [ "$NO_CLAUDE_MD" -eq 1 ] && set -- "$@" --no-claude-md
+  [ "$COPY_SKILL" -eq 1 ] && set -- "$@" --copy-skill
+  [ "$AUTO_HOOKS" -eq 1 ] && set -- "$@" --auto-hooks
+  [ "$LOCAL_STATE" -eq 1 ] && set -- "$@" --local-state
+  for arg in $EXTRA_ARGS; do
+    set -- "$@" "$arg"
+  done
+  exec node "$SCRIPT_DIR/init.mjs" "$@"
+fi
+
+if [ "$NO_NODE" -eq 1 ]; then
+  VER_NOTE="当前以 --no-node 纯脚本降级模式运行"
+elif [ -n "$NODE_VER" ] && [ "$NODE_MAJOR" -lt 18 ]; then
+  VER_NOTE="当前检测到 Node.js ${NODE_VER}（低于要求的 v18+）"
+else
+  VER_NOTE="未检测到 Node.js"
+fi
+cat <<EOF
+[AWP 提示] ${VER_NOTE}，将先初始化基础工作区（MCP Server / Hooks / 事件内核 / 隐形快照需 Node.js >= 18）。
+建议安装 Node.js 官方 LTS 版本（>= 18）：
+  - 官方下载：https://nodejs.org/ （请选择 LTS 长期支持版）
+  - macOS / Linux：brew install node@22 或 nvm install --lts
+安装完成后重跑同一条命令，即可自动无损升级并启用全部 AWP v1.0.0 能力。
+EOF
 
 # Fallback pure-POSIX sh initializer (for machines without Node.js >= 18)
 [ -z "$EXTRA_ARGS" ] || {

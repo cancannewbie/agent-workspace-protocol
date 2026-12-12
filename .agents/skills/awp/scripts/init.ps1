@@ -5,6 +5,8 @@
   [switch]$NoAutopilot,
   [switch]$NoClaudeMd,
   [switch]$CopySkill,
+  [switch]$AutoHooks,
+  [switch]$LocalState,
   [switch]$NoNode
 )
 
@@ -15,29 +17,40 @@ $templateDir = Join-Path $skillDir 'templates\minimal'
 
 $effectiveTarget = if ($Target) { [System.IO.Path]::GetFullPath($Target) } else { (Get-Location).Path }
 
-if (-not $NoNode) {
-  $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-  if ($nodeCmd) {
+$detectedNodeVer = $null
+$nodeMajor = 0
+$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+if ($nodeCmd) {
+  try {
+    $detectedNodeVer = (& node -v | Out-String).Trim()
+    if ($detectedNodeVer -match '^v?(\d+)') {
+      $nodeMajor = [int]$Matches[1]
+    }
+  } catch {
     $nodeMajor = 0
-    try {
-      $verText = (& node -v | Out-String).Trim()
-      if ($verText -match '^v?(\d+)') {
-        $nodeMajor = [int]$Matches[1]
-      }
-    } catch {
-      $nodeMajor = 0
-    }
-    if ($nodeMajor -ge 18) {
-      $nodeArgs = @($initJs, '--target', $effectiveTarget)
-      if ($ProjectId) { $nodeArgs += @('--project-id', $ProjectId) }
-      if ($Adapters -and $Adapters -ne 'auto') { $nodeArgs += @('--adapters', $Adapters) }
-      if ($NoAutopilot) { $nodeArgs += '--no-autopilot' }
-      if ($NoClaudeMd) { $nodeArgs += '--no-claude-md' }
-      if ($CopySkill) { $nodeArgs += '--copy-skill' }
-      & node @nodeArgs
-      exit $LASTEXITCODE
-    }
   }
+}
+
+if (-not $NoNode -and $nodeMajor -ge 18) {
+  $nodeArgs = @($initJs, '--target', $effectiveTarget)
+  if ($ProjectId) { $nodeArgs += @('--project-id', $ProjectId) }
+  if ($Adapters -and $Adapters -ne 'auto') { $nodeArgs += @('--adapters', $Adapters) }
+  if ($NoAutopilot) { $nodeArgs += '--no-autopilot' }
+  if ($NoClaudeMd) { $nodeArgs += '--no-claude-md' }
+  if ($CopySkill) { $nodeArgs += '--copy-skill' }
+  if ($AutoHooks) { $nodeArgs += '--auto-hooks' }
+  if ($LocalState) { $nodeArgs += '--local-state' }
+  & node @nodeArgs
+  exit $LASTEXITCODE
+}
+
+if ($NoNode -or (-not $nodeCmd) -or $nodeMajor -lt 18) {
+  $verNote = if ($detectedNodeVer -and $nodeMajor -lt 18) { "当前检测到 Node.js $detectedNodeVer（低于要求的 v18+）" } elseif ($NoNode) { '当前以 -NoNode 纯脚本降级模式运行' } else { '未检测到 Node.js' }
+  Write-Host "[AWP 提示] $verNote，将先初始化基础工作区（MCP Server / Hooks / 事件内核 / 隐形快照需 Node.js >= 18）。" -ForegroundColor Yellow
+  Write-Host '建议安装 Node.js 官方 LTS 版本（>= 18）：' -ForegroundColor Yellow
+  Write-Host '  - 官方下载：https://nodejs.org/ （请选择 LTS 长期支持版）' -ForegroundColor Yellow
+  Write-Host '  - Windows 一键安装：winget install OpenJS.NodeJS.LTS' -ForegroundColor Yellow
+  Write-Host '安装完成后重跑同一条命令，即可自动无损升级并启用全部 AWP v1.0.0 能力。' -ForegroundColor Yellow
 }
 
 $targetItem = Get-Item -LiteralPath $effectiveTarget -Force -ErrorAction SilentlyContinue

@@ -10,7 +10,7 @@
 
 ## ⚡ 一键使用（只看这里就够了）
 
-在你的项目根目录执行一次（**不依赖 Node.js、不依赖 Git**）：
+在你的项目根目录执行**这一条命令**即可全套就绪（已装 Node.js >= 18 时自动启用完整工作区、薄指针、项目内 Skill/MCP 与 Hooks；未安装时会自动完成基础初始化并提示安装 Node.js 官方 LTS 版本 `https://nodejs.org/`）：
 
 - **macOS / Linux**：
   ```sh
@@ -21,7 +21,7 @@
   irm https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-init.ps1 | iex
   ```
 
-完成后照常和任意智能体对话即可：任务、交接、记忆会自动维护，开新对话或切换智能体会自动接续，不用记任何指令。
+完成后照常和任意智能体对话即可：任务、交接、记忆会自动维护，开新对话或切换智能体会自动接续，不用记任何指令；已存在 AWP 记录的项目重跑同一条命令会自动进入无损版本升级模式。
 （已有 Node.js >= 18 时也可用 `npx --yes github:cancannewbie/agent-workspace-protocol init`；想暂停自动托管直接对智能体说“暂停 AWP 自动托管”或把 `.awp/workspace.json` 的 `"autopilot"` 设为 `false`。）
 
 > 下面的内容都是进阶说明，按需查阅即可。
