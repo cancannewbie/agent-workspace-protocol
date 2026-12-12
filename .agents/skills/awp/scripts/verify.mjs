@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import {
   computeCodeTreeHash,
   getChangedCodeFiles,
+  lstatSafe,
   parseArgs,
+  sha256Buffer,
 } from "./_shared.mjs";
 import { appendJournal, loadState, saveStateAndRender } from "./state.mjs";
 
@@ -112,6 +115,34 @@ function handleResolve(targetRoot, opts) {
   }
 }
 
+function computeChangedFilesForStep(targetRoot, state, step, changedFiles) {
+  if (step.baselineHashes && typeof step.baselineHashes === "object") {
+    const absRoot = path.resolve(targetRoot);
+    return changedFiles.filter((rel) => {
+      if (!Object.prototype.hasOwnProperty.call(step.baselineHashes, rel)) {
+        return true;
+      }
+      const prevHash = step.baselineHashes[rel];
+      const full = path.resolve(absRoot, ...rel.split("/"));
+      const st = lstatSafe(full);
+      if (!st || st.isSymbolicLink() || !st.isFile()) {
+        return prevHash !== null;
+      }
+      const curHash = sha256Buffer(fs.readFileSync(full));
+      return curHash !== prevHash;
+    });
+  }
+
+  // Fallback without explicit baselineHashes: exclude files belonging to prior done steps' whitelists
+  const priorDoneWhitelists = (state.steps || [])
+    .filter((s) => s.id !== step.id && s.status === "done" && Array.isArray(s.filesWhitelist) && s.filesWhitelist.length > 0)
+    .flatMap((s) => s.filesWhitelist);
+  if (priorDoneWhitelists.length === 0) {
+    return changedFiles;
+  }
+  return changedFiles.filter((rel) => isFileAllowed(rel, step.filesWhitelist) || !isFileAllowed(rel, priorDoneWhitelists));
+}
+
 function handleRun(targetRoot, opts) {
   const state = loadState(targetRoot);
   if (!state) {
@@ -129,10 +160,11 @@ function handleRun(targetRoot, opts) {
     throw new Error("verify 必须提供 --cmd \"<命令>\"（或对应步骤已配置 verifyCmd）");
   }
 
-  // 1. 白名单越界检查（如果步骤定义了 filesWhitelist）
+  // 1. 白名单越界检查（如果步骤定义了 filesWhitelist，按步骤基线隔离既有合法改动）
   if (step && Array.isArray(step.filesWhitelist) && step.filesWhitelist.length > 0) {
-    const changedFiles = getChangedCodeFiles(targetRoot);
-    const violations = changedFiles.filter((rel) => !isFileAllowed(rel, step.filesWhitelist));
+    const allChangedFiles = getChangedCodeFiles(targetRoot);
+    const stepChangedFiles = computeChangedFilesForStep(targetRoot, state, step, allChangedFiles);
+    const violations = stepChangedFiles.filter((rel) => !isFileAllowed(rel, step.filesWhitelist));
     if (violations.length > 0) {
       const escalation = {
         required: true,

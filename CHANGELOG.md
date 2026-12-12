@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.1.0] - 2026-12-12
+
+### Added & Fixed
+
+- **闭环漏洞加固（状态内核 + 归档轮转）**：
+  - [state.mjs](.agents/skills/awp/scripts/state.mjs) 与 [state.schema.json](schemas/state.schema.json) 新增 `renderedHashes` 双真相源防覆盖保护（Hook 自动刷新检测到外部手改 `TASK.md`/`HANDOFF.md` 时跳过覆盖并写入 `render.drift_detected`）及 `awp task sync` 漂移检测命令；
+  - 步骤切换为 `in_progress` 时自动锁定 `baselineHashes`，[verify.mjs](.agents/skills/awp/scripts/verify.mjs) 仅校验本步骤实际新增/修改的文件，消除跨步骤未提交文件导致的 `filesWhitelist` 误报；
+  - `awp task complete` 默认阻断存在 `stale` 或未解决 `failed` 验证的伪完成（`--strict` 进一步校验全部步骤 `done` 与有效 `attested` 证据，仅 `--force` 可显式覆盖）；
+  - [archive.mjs](.agents/skills/awp/scripts/archive.mjs) `--reset` 时自动轮转 `.awp/journal.jsonl` 并清理当前任务局部死胡同，仅保留 `taskId: "global"` 跨任务防坑条目。
+- **Hooks 四阶段全量接管与跨机相对路径**：
+  - [hooks.mjs](.agents/skills/awp/scripts/hooks.mjs) 优先写入项目内相对路径 `.agents/skills/awp/scripts/hooks.mjs`（跨机/跨 OS 通用）；`SessionStart` 注入真实精简现场与死胡同红线（含 `hookSpecificOutput`）；`Stop` 对比 `codeTreeHash` 在代码树未变时跳过冗余快照；
+  - 新增 `PreCompact`（上下文压缩前抢救快照与恢复摘要）与 `PreToolUse`（基于 `filesWhitelist` 与 `safetyGates` 事前拦截越界写入与高危命令，退出码 `2`）。
+- **Claude 级记忆引擎与上下文预算分层**：
+  - [memory.mjs](.agents/skills/awp/scripts/memory.mjs) 支持记忆分类 `type`（`decision | feedback | pitfall | reference | user`）与 `anchorMode: smart|strict`（`#symbol` 记忆仅在文件/符号缺失时告警，消除无关改行误报）；新增原子增量编辑 `append` / `patch`、`recall` 正文相关性评分与 `--budget` 硬截断，以及 `awp memory consolidate` 定期整理与死胡同升华；
+  - [context.mjs](.agents/skills/awp/scripts/context.mjs) 对 `INDEX.md` 施加 200 行冷启动硬截断，输出 Prompt Cache 友好的 `sections.static` / `sections.dynamic` 分层与 `--cache-friendly` 模式；[check.mjs](.agents/skills/awp/scripts/check.mjs) 增加 `INDEX.md` 超 200 行预算告警。
+- **单文件 MCP Server 进程内直调 + `resources` / `prompts`**：
+  - [mcp.mjs](.agents/skills/awp/scripts/mcp.mjs) 将 `awp_resume`、`awp_checkpoint`、`awp_deadend_record`、`awp_memory_manage` 改为进程内直调，消除子进程冷启动延迟；新增暴露 5 个 `resources/*`（`awp://context`、`awp://task`、`awp://handoff`、`awp://memory/index`、`awp://deadends`）与 3 个 `prompts/*`（`awp_resume_session`、`awp_handoff_summary`、`awp_memory_consolidate`）。
+- **版本对齐与全套验收**：升级 `package.json`、`cli.mjs` 与 `mcp.mjs` 至 `v1.1.0`，同步更新 `PROTOCOL.md`、`AWP-004`/`007`/`008`/`009`、`README.md` 与 `tests/run-all.mjs`（新增 `T28~T31`，总计 `31/31`）。
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

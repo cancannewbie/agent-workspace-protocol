@@ -146,6 +146,13 @@ function main() {
     warnings.push("根 AGENTS.md 缺少 AWP 入口引用（.awp/workspace.json、TASK.md、HANDOFF.md）");
   }
 
+  if (fileContents[".awp/memory/INDEX.md"]) {
+    const idxLines = fileContents[".awp/memory/INDEX.md"].replace(/\r\n/g, "\n").split("\n").length;
+    if (idxLines > 200) {
+      warnings.push(`.awp/memory/INDEX.md 行数 (${idxLines}) 超过冷启动 200 行预算，建议运行 awp memory consolidate --apply 整理`);
+    }
+  }
+
   if (fileContents[".awp/TASK.md"] && fileContents[".awp/HANDOFF.md"]) {
     const parsed = parseTaskAndHandoff(fileContents[".awp/TASK.md"], fileContents[".awp/HANDOFF.md"]);
     info.taskId = parsed.taskId;

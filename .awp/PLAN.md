@@ -17,4 +17,6 @@
     - Phase 1（`v0.5.0`，已完成）：多客户端薄指针自动投影（`--adapters` / `awp adapt`）、`.zip` 技能直装项目内、隐形 Git 时间胶囊（`awp checkpoint`）与安全闸门；
     - Phase 2（`v0.6.0`，已完成）：抗强杀事件内核（`state.json` + `journal.jsonl`）、死胡同账本（`dead-ends.jsonl`）、零信任证据签发与异构模型熔断升维；
     - Phase 3（`v0.7.0`，已完成）：代码锚定记忆自动代谢、个人大脑（`~/.awp/`）、跨仓联邦与团队/个人状态分层；
-    - Phase 4（`v1.0.0`，当前收官阶段）：单文件零依赖 MCP Server 与客户端生命周期 Hooks 自动接管，定版 `AWP-007`~`AWP-009` 并发布 `v1.0.0`。
+    - Phase 4（`v1.0.0`，已完成）：单文件零依赖 MCP Server 与客户端生命周期 Hooks 自动接管，定版 `AWP-007`~`AWP-009` 并发布 `v1.0.0`。
+15. **AWP v1.1.0（当前推进版本）**：闭环漏洞加固（双源防覆盖、步骤级白名单基线、`task complete` 伪完成拦截、归档日志轮转）、Hooks 四阶段全量接管与跨机相对路径、Claude 级记忆分类/预算/整理与 Prompt Cache 分层、MCP 进程内直调及 `resources`/`prompts` 扩展，通过 `T28~T31` 验收（`31/31`）。
+16. **下一代演进路线（`v1.2+`）**：Git Worktree 多任务并发作用域隔离（文件锁 + 分支级任务指针）与跨真实模型的端到端交接评测基准（Eval Benchmark）。

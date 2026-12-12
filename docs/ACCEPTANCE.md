@@ -206,3 +206,16 @@
 - **验证结果**：
   - 纯 PowerShell 无 Node 初始化实测（`init.ps1 -NoNode -Target <tmp>`）：新建 13 项，产物经 `check.mjs` 核验 0 错误 0 警告；二次重跑 `created=0, kept=8` 保留定制 `AGENTS.md` 原字节不动。
   - `npm test`、`check.mjs --target .`、`install.mjs --force` + `cli.mjs doctor`（`v0.4.1`，24 个文件）、`npm pack --dry-run`（46 个文件）全部通过，三平台 GitHub Actions CI 全绿。
+
+## 2026-12-12 闭环加固与记忆/Hook/MCP 引擎升级验收（TASK-026 · v1.1.0）
+
+- **日期与环境**：`2026-12-12`，Windows 11，Node.js `v24.22.2`
+- **核心升级内容**：
+  - **内核闭环加固**：[state.mjs](../.agents/skills/awp/scripts/state.mjs) 新增 `renderedHashes` 双源防覆盖、`awp task sync`、步骤级 `baselineHashes` 隔离及 `task complete` 伪完成拦截；[archive.mjs](../.agents/skills/awp/scripts/archive.mjs) `--reset` 轮转 `journal.jsonl` 并保留 `global` 死胡同；[state.schema.json](../schemas/state.schema.json) 同步更新。
+  - **四阶段 Hooks 升级**：[hooks.mjs](../.agents/skills/awp/scripts/hooks.mjs) 优先写入跨机相对路径，支持 `SessionStart`（真实注入）、`Stop`（树未变去重与漂移保护）、`PreCompact`（压缩前快照）与 `PreToolUse`（白名单/安全闸门退出码 `2` 拦截）。
+  - **记忆与上下文预算引擎**：[memory.mjs](../.agents/skills/awp/scripts/memory.mjs) 新增 `type`、`anchorMode: smart|strict`、`append`/`patch`、评分与 `--budget` 截断召回及 `consolidate` 整理；[context.mjs](../.agents/skills/awp/scripts/context.mjs) 支持 `INDEX.md` 200 行硬截断与 `--cache-friendly` 静态/动态分层；[check.mjs](../.agents/skills/awp/scripts/check.mjs) 校验超 200 行告警。
+  - **MCP v1.1.0 升级**：[mcp.mjs](../.agents/skills/awp/scripts/mcp.mjs) 改为核心操作进程内直调，新增 5 个 `resources/*` 与 3 个 `prompts/*`。
+- **验证结果**：
+  - `npm test`（`node tests/run-all.mjs`）：`31/31` 全绿通过（新增 `T28~T31` 覆盖上述全部能力）。
+  - `node .agents/skills/awp/scripts/check.mjs --target .`：0 错误、0 警告。
+  - `node .agents/skills/awp/scripts/cli.mjs --version`：`1.1.0`。

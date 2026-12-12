@@ -9,8 +9,10 @@ import {
   lstatSafe,
   parseArgs,
   readFileBufferChecked,
+  readJsonl,
   writeUtf8NoBom,
 } from "./_shared.mjs";
+import { buildContextData } from "./context.mjs";
 import { appendJournal, loadState, saveStateAndRender } from "./state.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -20,8 +22,17 @@ function isAwpHookCommand(cmd) {
   return typeof cmd === "string" && cmd.includes("hooks.mjs") && cmd.includes(" run ");
 }
 
-function buildHookCommand(phase) {
-  return `node "${SELF_POSIX}" run ${phase} --target .`;
+function resolveTargetHooksScript(targetRoot, { relative = true } = {}) {
+  const localScript = path.join(path.resolve(targetRoot), ".agents", "skills", "awp", "scripts", "hooks.mjs");
+  const stat = lstatSafe(localScript);
+  if (stat && !stat.isSymbolicLink() && stat.isFile() && relative) {
+    return ".agents/skills/awp/scripts/hooks.mjs";
+  }
+  return SELF_POSIX;
+}
+
+function buildHookCommand(phase, scriptArg) {
+  return `node "${scriptArg}" run ${phase} --target .`;
 }
 
 function readJsonSafe(filePath, defaultValue) {
@@ -29,21 +40,23 @@ function readJsonSafe(filePath, defaultValue) {
   return JSON.parse(readFileBufferChecked(filePath).text);
 }
 
-function manageClaudeHooks(targetRoot, mode) {
+function manageClaudeHooks(targetRoot, mode, scriptArg) {
   const settingsPath = path.join(targetRoot, ".claude", "settings.json");
   const exists = fs.existsSync(settingsPath);
+  const events = ["SessionStart", "Stop", "PreCompact", "PreToolUse"];
 
   if (mode === "status") {
     if (!exists) return { client: "claude", path: settingsPath, status: "not-installed" };
     const cfg = readJsonSafe(settingsPath, {});
-    const ss = Array.isArray(cfg?.hooks?.SessionStart) ? cfg.hooks.SessionStart : [];
-    const st = Array.isArray(cfg?.hooks?.Stop) ? cfg.hooks.Stop : [];
-    const hasStart = ss.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isAwpHookCommand(h?.command)));
-    const hasStop = st.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isAwpHookCommand(h?.command)));
+    const hits = events.map((ev) => {
+      const arr = Array.isArray(cfg?.hooks?.[ev]) ? cfg.hooks[ev] : [];
+      return arr.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isAwpHookCommand(h?.command)));
+    });
+    const installedCount = hits.filter(Boolean).length;
     return {
       client: "claude",
       path: settingsPath,
-      status: hasStart && hasStop ? "installed" : hasStart || hasStop ? "partial" : "not-installed",
+      status: installedCount === events.length ? "installed" : installedCount > 0 ? "partial" : "not-installed",
     };
   }
 
@@ -62,10 +75,10 @@ function manageClaudeHooks(targetRoot, mode) {
 
   if (mode === "uninstall") {
     if (!exists) return { client: "claude", path: settingsPath, status: "not-installed" };
-    cfg.hooks.SessionStart = stripAwpGroups(cfg.hooks.SessionStart);
-    cfg.hooks.Stop = stripAwpGroups(cfg.hooks.Stop);
-    if (cfg.hooks.SessionStart.length === 0) delete cfg.hooks.SessionStart;
-    if (cfg.hooks.Stop.length === 0) delete cfg.hooks.Stop;
+    for (const ev of events) {
+      cfg.hooks[ev] = stripAwpGroups(cfg.hooks[ev]);
+      if (cfg.hooks[ev].length === 0) delete cfg.hooks[ev];
+    }
     if (Object.keys(cfg.hooks).length === 0) delete cfg.hooks;
     writeUtf8NoBom(settingsPath, `${JSON.stringify(cfg, null, 2)}\n`);
     return { client: "claude", path: settingsPath, status: "uninstalled" };
@@ -74,18 +87,29 @@ function manageClaudeHooks(targetRoot, mode) {
   // install (idempotent)
   cfg.hooks.SessionStart = [
     ...stripAwpGroups(cfg.hooks.SessionStart),
-    { hooks: [{ type: "command", command: buildHookCommand("session-start") }] },
+    { hooks: [{ type: "command", command: buildHookCommand("session-start", scriptArg) }] },
   ];
   cfg.hooks.Stop = [
     ...stripAwpGroups(cfg.hooks.Stop),
-    { hooks: [{ type: "command", command: buildHookCommand("stop") }] },
+    { hooks: [{ type: "command", command: buildHookCommand("stop", scriptArg) }] },
+  ];
+  cfg.hooks.PreCompact = [
+    ...stripAwpGroups(cfg.hooks.PreCompact),
+    { hooks: [{ type: "command", command: buildHookCommand("pre-compact", scriptArg) }] },
+  ];
+  cfg.hooks.PreToolUse = [
+    ...stripAwpGroups(cfg.hooks.PreToolUse),
+    {
+      matcher: "Edit|Write|MultiEdit|Bash",
+      hooks: [{ type: "command", command: buildHookCommand("pre-tool", scriptArg) }],
+    },
   ];
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   writeUtf8NoBom(settingsPath, `${JSON.stringify(cfg, null, 2)}\n`);
-  return { client: "claude", path: settingsPath, status: "installed" };
+  return { client: "claude", path: settingsPath, status: "installed", script: scriptArg };
 }
 
-function manageCursorHooks(targetRoot, mode) {
+function manageCursorHooks(targetRoot, mode, scriptArg) {
   const hooksPath = path.join(targetRoot, ".cursor", "hooks.json");
   const exists = fs.existsSync(hooksPath);
 
@@ -119,28 +143,195 @@ function manageCursorHooks(targetRoot, mode) {
     return { client: "cursor", path: hooksPath, status: "uninstalled" };
   }
 
-  cfg.hooks.sessionStart = [...stripAwp(cfg.hooks.sessionStart), { command: buildHookCommand("session-start") }];
-  cfg.hooks.stop = [...stripAwp(cfg.hooks.stop), { command: buildHookCommand("stop") }];
+  cfg.hooks.sessionStart = [...stripAwp(cfg.hooks.sessionStart), { command: buildHookCommand("session-start", scriptArg) }];
+  cfg.hooks.stop = [...stripAwp(cfg.hooks.stop), { command: buildHookCommand("stop", scriptArg) }];
   fs.mkdirSync(path.dirname(hooksPath), { recursive: true });
   writeUtf8NoBom(hooksPath, `${JSON.stringify(cfg, null, 2)}\n`);
-  return { client: "cursor", path: hooksPath, status: "installed" };
+  return { client: "cursor", path: hooksPath, status: "installed", script: scriptArg };
 }
 
-function runHookPhase(targetRoot, phase) {
+function buildAdditionalContext(ctx) {
+  const lines = [
+    `[AWP SessionStart] project=${ctx.projectId || "未知"}, task=${ctx.taskId || "无"} (${ctx.taskState || "无"}), autopilot=${ctx.autopilot ? "on" : "off"}`,
+  ];
+  if (ctx.escalation) {
+    lines.push(
+      `[ESCALATION 熔断挂起] reason=${ctx.escalation.reason}, step=${ctx.escalation.stepId || "无"} -> 排查后运行 awp verify resolve`,
+    );
+  }
+  if (Array.isArray(ctx.deadEnds) && ctx.deadEnds.length > 0) {
+    lines.push(`[DEAD-ENDS 禁止重踩] (${ctx.deadEnds.length} 条):`);
+    for (const de of ctx.deadEnds.slice(0, 8)) {
+      lines.push(`- [${de.id}] ${de.approach} => ${de.reason} | ${de.avoidRule}`);
+    }
+  }
+  if (Array.isArray(ctx.staleVerifications) && ctx.staleVerifications.length > 0) {
+    lines.push(`[STALE 证据已失效] ${ctx.staleVerifications.length} 条需重验`);
+  }
+  if (Array.isArray(ctx.suspectMemories) && ctx.suspectMemories.length > 0) {
+    lines.push(`[MEMORY-SUSPECT] ${ctx.suspectMemories.map((m) => m.relPath).join(", ")}`);
+  }
+  if (ctx.userProfile && Array.isArray(ctx.userProfile.redlines) && ctx.userProfile.redlines.length > 0) {
+    lines.push(`[个人红线] ${ctx.userProfile.redlines.join("；")}`);
+  }
+  const nextLine = String(ctx.handoff || "")
+    .split(/\r?\n/)
+    .find((l) => /^-\s*下一步[：:]/.test(l));
+  if (nextLine) {
+    lines.push(nextLine);
+  }
+  if (Array.isArray(ctx.recalledMemories) && ctx.recalledMemories.length > 0) {
+    lines.push(`[按变更路径精准召回记忆] ${ctx.recalledMemories.map((m) => `${m.relPath}(${m.title})`).join(", ")}`);
+  }
+  return lines.join("\n");
+}
+
+function getLastHookTreeHash(targetRoot, state) {
+  if (state && state.lastHookTreeHash) {
+    return state.lastHookTreeHash;
+  }
+  const journalPath = path.join(targetRoot, ".awp", "journal.jsonl");
+  if (!fs.existsSync(journalPath)) return null;
+  try {
+    const rows = readJsonl(journalPath);
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].type === "hook.auto_snapshot" && rows[i].codeTreeHash) {
+        return rows[i].codeTreeHash;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isFileAllowed(relPath, whitelist) {
+  const norm = String(relPath || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  for (const rawPattern of whitelist) {
+    const pattern = String(rawPattern || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!pattern) continue;
+    if (norm === pattern) return true;
+    if (pattern.endsWith("/") && norm.startsWith(pattern)) return true;
+    if (!pattern.endsWith("/") && norm.startsWith(`${pattern}/`)) return true;
+  }
+  return false;
+}
+
+function normalizeRelTarget(targetRoot, rawFile) {
+  if (!rawFile) return null;
+  const s = String(rawFile).trim();
+  if (!s) return null;
+  const abs = path.isAbsolute(s) ? path.resolve(s) : path.resolve(targetRoot, s);
+  const rel = path.relative(path.resolve(targetRoot), abs).split(path.sep).join("/");
+  return rel;
+}
+
+function readPreToolInputFromStdin() {
+  if (process.stdin.isTTY) return null;
+  try {
+    const raw = fs.readFileSync(0, "utf8").trim();
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function runPreToolCheck(targetRoot, opts) {
+  let targetFile = opts.file || null;
+  let targetCmd = opts.cmd || null;
+
+  if (!targetFile && !targetCmd) {
+    const payload = readPreToolInputFromStdin();
+    const ti = payload?.tool_input || payload?.input || {};
+    targetFile = ti.file_path || ti.path || ti.target_file || null;
+    targetCmd = ti.command || ti.cmd || null;
+  }
+
+  // 1. Check safetyGates in workspace.json for shell commands
+  if (targetCmd) {
+    const wsPath = path.join(targetRoot, ".awp", "workspace.json");
+    const ws = JSON.parse(readFileBufferChecked(wsPath).text);
+    const gates = Array.isArray(ws.safetyGates) ? ws.safetyGates : [];
+    const cmdLower = String(targetCmd).toLowerCase();
+    for (const gate of gates) {
+      const g = String(gate || "").trim();
+      if (!g) continue;
+      if (cmdLower.includes(g.toLowerCase())) {
+        appendJournal(targetRoot, {
+          type: "hook.safety_gate_blocked",
+          gate: g,
+          command: String(targetCmd).slice(0, 200),
+        });
+        return {
+          ok: false,
+          phase: "pre-tool",
+          allowed: false,
+          reason: "safety-gate",
+          gate: g,
+          command: String(targetCmd),
+        };
+      }
+    }
+  }
+
+  // 2. Check active step filesWhitelist for file edits
+  if (targetFile) {
+    const rel = normalizeRelTarget(targetRoot, targetFile);
+    if (rel && rel !== ".awp" && !rel.startsWith(".awp/") && !rel.startsWith("..")) {
+      const state = loadState(targetRoot);
+      if (state && Array.isArray(state.steps)) {
+        const activeStep =
+          state.steps.find((s) => s.status === "in_progress") ||
+          (() => {
+            const pendingWithWl = state.steps.filter(
+              (s) => s.status !== "done" && Array.isArray(s.filesWhitelist) && s.filesWhitelist.length > 0,
+            );
+            return pendingWithWl.length === 1 ? pendingWithWl[0] : null;
+          })();
+        if (activeStep && Array.isArray(activeStep.filesWhitelist) && activeStep.filesWhitelist.length > 0) {
+          if (!isFileAllowed(rel, activeStep.filesWhitelist)) {
+            appendJournal(targetRoot, {
+              type: "hook.pre_tool_blocked",
+              taskId: state.taskId,
+              stepId: activeStep.id,
+              file: rel,
+              whitelist: activeStep.filesWhitelist,
+            });
+            return {
+              ok: false,
+              phase: "pre-tool",
+              allowed: false,
+              reason: "whitelist-violation",
+              stepId: activeStep.id,
+              file: rel,
+              whitelist: activeStep.filesWhitelist,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    phase: "pre-tool",
+    allowed: true,
+    file: targetFile ? normalizeRelTarget(targetRoot, targetFile) : null,
+    command: targetCmd || null,
+  };
+}
+
+function runHookPhase(targetRoot, phase, opts = {}) {
   const wsPath = path.join(targetRoot, ".awp", "workspace.json");
   const wsStat = lstatSafe(wsPath);
   if (!wsStat || wsStat.isSymbolicLink() || !wsStat.isFile()) {
-    return { ok: true, phase, skipped: "no-workspace" };
+    return { ok: true, phase, allowed: true, skipped: "no-workspace" };
   }
 
   if (phase === "session-start") {
-    const ctxRes = spawnSync(process.execPath, [path.join(__dirname, "context.mjs"), "--target", targetRoot, "--json"], {
-      encoding: "utf8",
-    });
-    if (ctxRes.error || ctxRes.status !== 0) {
-      throw new Error(`context.mjs 执行失败: ${ctxRes.stderr || ctxRes.error?.message}`);
-    }
-    const ctx = JSON.parse(ctxRes.stdout);
+    const ctx = buildContextData(targetRoot, { home: opts.home || null });
+    const additionalContext = buildAdditionalContext(ctx);
     return {
       ok: true,
       phase,
@@ -153,46 +344,116 @@ function runHookPhase(targetRoot, phase) {
       suspectMemoriesCount: (ctx.suspectMemories || []).length,
       gitDirty: Boolean(ctx.git?.dirty),
       changedFilesCount: ctx.git?.totalChanged || 0,
+      additionalContext,
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext,
+      },
     };
   }
 
-  if (phase === "stop" || phase === "post-tool") {
+  if (phase === "pre-compact") {
+    const ctx = buildContextData(targetRoot, { home: opts.home || null });
     const changedFiles = getChangedCodeFiles(targetRoot);
-    const codeTreeHash = computeCodeTreeHash(targetRoot);
-
-    appendJournal(targetRoot, {
-      type: "hook.auto_snapshot",
-      trigger: phase,
-      changedFiles,
-      codeTreeHash,
-    });
-
     let checkpointId = null;
     if (changedFiles.length > 0 && fs.existsSync(path.join(targetRoot, ".git"))) {
       const cpRes = spawnSync(
         process.execPath,
-        [path.join(__dirname, "checkpoint.mjs"), "create", "--target", targetRoot, "--label", `auto-hook-${phase}`, "--json"],
+        [path.join(__dirname, "checkpoint.mjs"), "create", "--target", targetRoot, "--label", "auto-hook-pre-compact", "--json"],
         { encoding: "utf8" },
       );
       if (!cpRes.error && cpRes.status === 0) {
         try {
           checkpointId = JSON.parse(cpRes.stdout).id || null;
-          spawnSync(
-            process.execPath,
-            [path.join(__dirname, "checkpoint.mjs"), "prune", "--target", targetRoot, "--keep", "20", "--json"],
-            { encoding: "utf8" },
-          );
         } catch {
-          // Ignore non-critical parse/prune error
+          checkpointId = null;
+        }
+      }
+    }
+    appendJournal(targetRoot, {
+      type: "hook.pre_compact",
+      taskId: ctx.taskId,
+      changedFilesCount: changedFiles.length,
+      checkpointId,
+    });
+    const compactSummary = [
+      `[AWP PreCompact Snapshot] task=${ctx.taskId} (${ctx.taskState}), changedFiles=${changedFiles.length}, checkpoint=${checkpointId || "无"}`,
+      buildAdditionalContext(ctx),
+    ].join("\n");
+    return {
+      ok: true,
+      phase,
+      taskId: ctx.taskId,
+      changedFilesCount: changedFiles.length,
+      checkpointId,
+      compactSummary,
+      hookSpecificOutput: {
+        hookEventName: "PreCompact",
+        additionalContext: compactSummary,
+      },
+    };
+  }
+
+  if (phase === "pre-tool") {
+    return runPreToolCheck(targetRoot, opts);
+  }
+
+  if (phase === "stop" || phase === "post-tool") {
+    const changedFiles = getChangedCodeFiles(targetRoot);
+    const codeTreeHash = computeCodeTreeHash(targetRoot);
+    const state = loadState(targetRoot);
+    const prevTreeHash = getLastHookTreeHash(targetRoot, state);
+    const treeUnchanged = Boolean(prevTreeHash && prevTreeHash === codeTreeHash);
+
+    let checkpointId = null;
+    let skippedSnapshot = null;
+
+    if (treeUnchanged) {
+      skippedSnapshot = "unchanged-tree";
+    } else {
+      appendJournal(targetRoot, {
+        type: "hook.auto_snapshot",
+        trigger: phase,
+        changedFiles,
+        codeTreeHash,
+      });
+
+      if (changedFiles.length > 0 && fs.existsSync(path.join(targetRoot, ".git"))) {
+        const cpRes = spawnSync(
+          process.execPath,
+          [path.join(__dirname, "checkpoint.mjs"), "create", "--target", targetRoot, "--label", `auto-hook-${phase}`, "--json"],
+          { encoding: "utf8" },
+        );
+        if (!cpRes.error && cpRes.status === 0) {
+          try {
+            checkpointId = JSON.parse(cpRes.stdout).id || null;
+            spawnSync(
+              process.execPath,
+              [path.join(__dirname, "checkpoint.mjs"), "prune", "--target", targetRoot, "--keep", "20", "--json"],
+              { encoding: "utf8" },
+            );
+          } catch {
+            // Ignore non-critical parse/prune error
+          }
         }
       }
     }
 
     let handoffRefreshed = false;
-    const state = loadState(targetRoot);
-    if (state) {
-      saveStateAndRender(targetRoot, state);
-      handoffRefreshed = true;
+    let driftDetected = false;
+    let driftedFiles = [];
+    if (state && !treeUnchanged) {
+      state.lastHookTreeHash = codeTreeHash;
+      const saved = saveStateAndRender(targetRoot, state, { detectDrift: true });
+      driftDetected = saved.driftDetected;
+      driftedFiles = saved.driftedFiles;
+      handoffRefreshed = !saved.driftedFiles.includes(".awp/HANDOFF.md");
+    } else if (state && treeUnchanged && !state.lastHookTreeHash) {
+      state.lastHookTreeHash = codeTreeHash;
+      const saved = saveStateAndRender(targetRoot, state, { detectDrift: true });
+      driftDetected = saved.driftDetected;
+      driftedFiles = saved.driftedFiles;
+      handoffRefreshed = !saved.driftedFiles.includes(".awp/HANDOFF.md");
     }
 
     return {
@@ -201,11 +462,14 @@ function runHookPhase(targetRoot, phase) {
       changedFilesCount: changedFiles.length,
       codeTreeHash,
       checkpointId,
+      skippedSnapshot,
       handoffRefreshed,
+      driftDetected,
+      driftedFiles,
     };
   }
 
-  throw new Error(`未知 hook 阶段 "${phase}"（可选: session-start | stop | post-tool）`);
+  throw new Error(`未知 hook 阶段 "${phase}"（可选: session-start | stop | post-tool | pre-compact | pre-tool）`);
 }
 
 function selectClients(rawClient) {
@@ -222,7 +486,7 @@ function printHelp() {
   awp hooks install   [--client claude|cursor|all] [--target DIR] [--json]
   awp hooks status    [--client claude|cursor|all] [--target DIR] [--json]
   awp hooks uninstall [--client claude|cursor|all] [--target DIR] [--json]
-  awp hooks run       <session-start|stop|post-tool> [--target DIR] [--json]`);
+  awp hooks run       <session-start|stop|post-tool|pre-compact|pre-tool> [--file PATH] [--cmd CMD] [--target DIR] [--json]`);
 }
 
 function main() {
@@ -233,34 +497,48 @@ function main() {
     return;
   }
 
-  const { opts, positional } = parseArgs(args.slice(1), new Set(["target", "client"]));
+  const { opts, positional } = parseArgs(args.slice(1), new Set(["target", "client", "file", "cmd", "home"]));
   const targetRoot = path.resolve(opts.target || process.cwd());
 
   try {
     if (sub === "run") {
       const phase = positional[0] || "stop";
-      const res = runHookPhase(targetRoot, phase);
+      const res = runHookPhase(targetRoot, phase, opts);
       if (opts.json) {
         console.log(JSON.stringify(res, null, 2));
       } else if (res.skipped) {
         console.log(`AWP Hook (${phase}): 非 AWP 工作区，已跳过。`);
       } else if (phase === "session-start") {
-        console.log(`AWP SessionStart (${res.projectId}): task=${res.taskId} (${res.taskState}), deadEnds=${res.deadEndsCount}, stale=${res.staleCount}, changed=${res.changedFilesCount}`);
+        console.log(res.additionalContext);
+      } else if (phase === "pre-compact") {
+        console.log(res.compactSummary);
+      } else if (phase === "pre-tool") {
+        if (res.allowed) {
+          console.log(`AWP PreToolUse: 允许执行 (${res.file || res.command || "ok"})`);
+        } else {
+          console.error(`AWP PreToolUse 拦截 [${res.reason}]: ${res.file || res.command}`);
+        }
       } else {
-        console.log(`AWP Hook (${phase}) 自动兜底完成: changed=${res.changedFilesCount}, checkpoint=${res.checkpointId || "无"}, handoffRefreshed=${res.handoffRefreshed}`);
+        console.log(
+          `AWP Hook (${phase}): changed=${res.changedFilesCount}, checkpoint=${res.checkpointId || res.skippedSnapshot || "无"}, handoffRefreshed=${res.handoffRefreshed}, driftDetected=${res.driftDetected}`,
+        );
+      }
+      if (phase === "pre-tool" && res.allowed === false) {
+        process.exit(2);
       }
       return;
     }
 
     if (sub === "install" || sub === "status" || sub === "uninstall") {
       const clients = selectClients(opts.client);
+      const scriptArg = resolveTargetHooksScript(targetRoot, { relative: true });
       const results = [];
       for (const c of clients) {
-        if (c === "claude") results.push(manageClaudeHooks(targetRoot, sub));
-        if (c === "cursor") results.push(manageCursorHooks(targetRoot, sub));
+        if (c === "claude") results.push(manageClaudeHooks(targetRoot, sub, scriptArg));
+        if (c === "cursor") results.push(manageCursorHooks(targetRoot, sub, scriptArg));
       }
       if (opts.json) {
-        console.log(JSON.stringify({ ok: true, action: sub, target: targetRoot, results }, null, 2));
+        console.log(JSON.stringify({ ok: true, action: sub, target: targetRoot, script: scriptArg, results }, null, 2));
       } else {
         console.log(`AWP Hooks ${sub} (${targetRoot}):`);
         for (const r of results) {

@@ -57,6 +57,10 @@
           "trust": { "type": "string", "enum": ["claimed", "attested", "human-locked"] },
           "note": { "type": ["string", "null"] },
           "ownerAgent": { "type": ["string", "null"] },
+          "baselineHashes": {
+            "type": ["object", "null"],
+            "additionalProperties": { "type": ["string", "null"] }
+          },
           "updatedAt": { "type": "string" }
         }
       }
@@ -79,6 +83,16 @@
           "verifiedAt": { "type": "string" }
         }
       }
+    },
+    "renderedHashes": {
+      "type": ["object", "null"],
+      "properties": {
+        "taskMd": { "type": "string" },
+        "handoffMd": { "type": "string" }
+      }
+    },
+    "lastHookTreeHash": {
+      "type": ["string", "null"]
     },
     "escalation": {
       "type": ["object", "null"],

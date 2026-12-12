@@ -1799,6 +1799,389 @@ async function main() {
     assert.equal(tomlClean.includes("[mcp_servers.awp]"), false);
   });
 
+  // T28 双真相源防覆盖、步骤级白名单基线、task complete 拦截与归档轮转
+  test("T28 双真相源防覆盖、步骤级白名单基线、task complete 拦截与归档轮转", () => {
+    const dir = path.join(tmpRoot, "t28-kernel-hardening");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+
+    const gitCheck = spawnSync("git", ["--version"], { encoding: "utf8" });
+    if (!gitCheck.error && gitCheck.status === 0) {
+      assert.equal(spawnSync("git", ["init"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.email", "awp@example.com"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.name", "AWP Test"], { cwd: dir, encoding: "utf8" }).status, 0);
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src", "a.js"), "export const a = 1;\n", "utf8");
+      fs.writeFileSync(path.join(dir, "src", "b.js"), "export const b = 1;\n", "utf8");
+      assert.equal(spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["commit", "-m", "init"], { cwd: dir, encoding: "utf8" }).status, 0);
+    }
+
+    assert.equal(runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "HARD-01", "--goal", "测试内核闭环加固"]).status, 0);
+    const planPayload = JSON.stringify([
+      { id: "S1", title: "改动 src/a.js", filesWhitelist: ["src/a.js"] },
+      { id: "S2", title: "仅允许改动 src/b.js", filesWhitelist: ["src/b.js"] },
+    ]);
+    assert.equal(runNode(CLI_JS, ["task", "plan", "--target", dir, "--steps-json", planPayload]).status, 0);
+
+    // 1. 双真相源防覆盖：外部手改 HANDOFF.md 后，stop hook 不得覆写手改内容并记入 drift
+    const handoffPath = path.join(dir, ".awp", "HANDOFF.md");
+    const handEdited = `${fs.readFileSync(handoffPath, "utf8").trimEnd()}\n<!-- MANUAL_NOTE_KEEP -->\n`;
+    fs.writeFileSync(handoffPath, handEdited, "utf8");
+    const syncRes = JSON.parse(runNode(CLI_JS, ["task", "sync", "--target", dir, "--json"]).stdout);
+    assert.equal(syncRes.driftDetected, true);
+    assert.ok(syncRes.driftedFiles.includes(".awp/HANDOFF.md"));
+
+    const stopRes = JSON.parse(runNode(CLI_JS, ["hooks", "run", "stop", "--target", dir, "--json"]).stdout);
+    assert.equal(stopRes.driftDetected, true);
+    assert.equal(stopRes.handoffRefreshed, false);
+    assert.ok(fs.readFileSync(handoffPath, "utf8").includes("MANUAL_NOTE_KEEP"));
+    assert.ok(fs.readFileSync(path.join(dir, ".awp", "journal.jsonl"), "utf8").includes("render.drift_detected"));
+
+    // 2. 步骤级白名单基线：S1 合法改 src/a.js（不 commit），进入 S2 后改 src/b.js 不误报，改 src/c.js 精准拦截
+    if (!gitCheck.error && gitCheck.status === 0) {
+      assert.equal(runNode(CLI_JS, ["task", "step", "--target", dir, "--id", "S1", "--status", "in_progress"]).status, 0);
+      fs.writeFileSync(path.join(dir, "src", "a.js"), "export const a = 2;\n", "utf8");
+      assert.equal(
+        runNode(CLI_JS, ["verify", "--target", dir, "--step", "S1", "--auto-done", "--cmd", "node -e \"console.log('S1_OK')\""]).status,
+        0,
+      );
+
+      assert.equal(runNode(CLI_JS, ["task", "step", "--target", dir, "--id", "S2", "--status", "in_progress"]).status, 0);
+      fs.writeFileSync(path.join(dir, "src", "b.js"), "export const b = 2;\n", "utf8");
+      const s2Ok = runNode(CLI_JS, [
+        "verify",
+        "--target",
+        dir,
+        "--step",
+        "S2",
+        "--auto-done",
+        "--cmd",
+        "node -e \"console.log('S2_OK')\"",
+        "--json",
+      ]);
+      assert.equal(s2Ok.status, 0, s2Ok.stderr || s2Ok.stdout);
+
+      // 未重验先改动 src/b.js，使证据变为 stale，验证 task complete 默认拦截
+      fs.writeFileSync(path.join(dir, "src", "b.js"), "export const b = 3;\n", "utf8");
+      const staleComplete = runNode(CLI_JS, ["task", "complete", "--target", dir]);
+      assert.notEqual(staleComplete.status, 0);
+
+      // 重验通过后即可完成
+      assert.equal(
+        runNode(CLI_JS, ["verify", "--target", dir, "--step", "S2", "--auto-done", "--cmd", "node -e \"console.log('S2_REVERIFIED')\""])
+          .status,
+        0,
+      );
+
+      // 在 S2 新增未授权文件 src/c.js，仍精准触发 whitelist-violation
+      fs.writeFileSync(path.join(dir, "src", "c.js"), "export const c = 1;\n", "utf8");
+      const s2Bad = runNode(CLI_JS, ["verify", "--target", dir, "--step", "S2", "--cmd", "node -e \"process.exit(0)\"", "--json"]);
+      assert.equal(s2Bad.status, 2);
+      assert.equal(JSON.parse(s2Bad.stdout).reason, "whitelist-violation");
+      fs.unlinkSync(path.join(dir, "src", "c.js"));
+      assert.equal(runNode(CLI_JS, ["verify", "resolve", "--target", dir, "--note", "已移除越界文件"]).status, 0);
+      assert.equal(
+        runNode(CLI_JS, ["verify", "--target", dir, "--step", "S2", "--auto-done", "--cmd", "node -e \"console.log('FINAL_OK')\""]).status,
+        0,
+      );
+    }
+
+    assert.equal(runNode(CLI_JS, ["task", "complete", "--target", dir, "--strict"]).status, 0);
+
+    // 3. 归档日志轮转：局部 dead-end 与 journal 归档并清空，global dead-end 跨任务保留
+    assert.equal(
+      runNode(CLI_JS, ["deadend", "add", "--target", dir, "--approach", "局部坑", "--reason", "仅本任务"]).status,
+      0,
+    );
+    assert.equal(
+      runNode(CLI_JS, ["deadend", "add", "--target", dir, "--approach", "全局坑", "--reason", "跨任务注意", "--global"]).status,
+      0,
+    );
+    assert.equal(runNode(ARCHIVE_JS, ["--target", dir, "--reset"]).status, 0);
+    assert.equal(fs.existsSync(path.join(dir, ".awp", "journal.jsonl")), false);
+    const remainingDe = fs.readFileSync(path.join(dir, ".awp", "dead-ends.jsonl"), "utf8");
+    assert.ok(remainingDe.includes("全局坑"));
+    assert.equal(remainingDe.includes("局部坑"), false);
+  });
+
+  // T29 记忆引擎升级（分类、smart 符号防误报、append/patch、预算召回与 consolidate）
+  test("T29 记忆引擎升级（分类、smart 符号防误报、append/patch、预算召回与 consolidate）", () => {
+    const dir = path.join(tmpRoot, "t29-memory-v2");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    const svcFile = path.join(dir, "src", "svc.mjs");
+    fs.writeFileSync(svcFile, "export function coreFn() { return 1; }\n", "utf8");
+
+    const saveRes = JSON.parse(
+      runNode(CLI_JS, [
+        "memory",
+        "save",
+        "--target",
+        dir,
+        "--topic",
+        "svc-feedback",
+        "--title",
+        "服务核心纠偏",
+        "--type",
+        "feedback",
+        "--anchor-mode",
+        "smart",
+        "--content",
+        "保留幂等键校验，不可跳过。",
+        "--anchors",
+        "src/svc.mjs#coreFn",
+        "--triggers",
+        "src/**",
+        "--json",
+      ]).stdout,
+    );
+    assert.equal(saveRes.meta.type, "feedback");
+
+    // smart 模式下仅追加无关注释或辅助函数，不应误报 suspect
+    fs.writeFileSync(svcFile, "// extra comment\nexport function coreFn() { return 1; }\nexport function helper() { return 2; }\n", "utf8");
+    const smartAudit = JSON.parse(runNode(CLI_JS, ["memory", "audit", "--target", dir, "--json"]).stdout);
+    assert.equal(smartAudit.suspect.length, 0);
+
+    // append 与 patch 增量更新不丢失原正文
+    assert.equal(
+      runNode(CLI_JS, ["memory", "append", "--target", dir, "--topic", "svc-feedback", "--content", "补充：超时重试需带退避。"]).status,
+      0,
+    );
+    assert.equal(
+      runNode(CLI_JS, [
+        "memory",
+        "patch",
+        "--target",
+        dir,
+        "--topic",
+        "svc-feedback",
+        "--old",
+        "不可跳过。",
+        "--new",
+        "禁止绕过。",
+      ]).status,
+      0,
+    );
+    const memBody = fs.readFileSync(path.join(dir, ".awp", "memory", "svc-feedback.md"), "utf8");
+    assert.ok(memBody.includes("禁止绕过。"));
+    assert.ok(memBody.includes("补充：超时重试需带退避。"));
+
+    // 预算截断召回与正文关键词检索
+    assert.equal(
+      runNode(CLI_JS, [
+        "memory",
+        "save",
+        "--target",
+        dir,
+        "--topic",
+        "long-note",
+        "--title",
+        "超长说明",
+        "--content",
+        `关键信号：RETRY_TOKEN ${"X".repeat(600)}`,
+        "--triggers",
+        "src/**",
+      ]).status,
+      0,
+    );
+    const recallBudget = JSON.parse(
+      runNode(CLI_JS, ["memory", "recall", "--target", dir, "--query", "RETRY_TOKEN", "--budget", "120", "--json"]).stdout,
+    );
+    assert.equal(recallBudget.truncated, true);
+    assert.ok(recallBudget.usedChars <= 120);
+
+    // INDEX.md 重复清理与遗漏记忆补登（consolidate --apply）
+    const orphanPath = path.join(dir, ".awp", "memory", "orphan.md");
+    fs.writeFileSync(orphanPath, "---\ntitle: \"遗漏条目\"\nstatus: active\ntriggers:\n  - src/**\n---\n\n# 遗漏条目\n\n待补索引。\n", "utf8");
+    const idxPath = path.join(dir, ".awp", "memory", "INDEX.md");
+    const dupLine = "- [服务核心纠偏](svc-feedback.md) · 涉及 src/** 时读取";
+    fs.writeFileSync(idxPath, `${fs.readFileSync(idxPath, "utf8").trimEnd()}\n${dupLine}\n`, "utf8");
+
+    const consRes = JSON.parse(runNode(CLI_JS, ["memory", "consolidate", "--target", dir, "--apply", "--json"]).stdout);
+    assert.equal(consRes.applied, true);
+    assert.equal(consRes.duplicateIndexLines.length, 1);
+    assert.equal(consRes.unindexedActive.length, 1);
+    assert.ok(fs.readFileSync(idxPath, "utf8").includes("(orphan.md)"));
+
+    // INDEX.md 超 200 行时冷启动自动硬截断，check 给出 warning
+    const bigLines = ["# 长期记忆索引", ...Array.from({ length: 210 }, (_, i) => `- 占位条目 ${i}`)].join("\n") + "\n";
+    fs.writeFileSync(idxPath, bigLines, "utf8");
+    const ctxBig = JSON.parse(runNode(CLI_JS, ["context", "--target", dir, "--json"]).stdout);
+    assert.equal(ctxBig.memoryIndexTruncated, true);
+    assert.ok(ctxBig.sections && ctxBig.sections.static && ctxBig.sections.dynamic);
+    const chkWarn = JSON.parse(runNode(CHECK_JS, ["--target", dir, "--json"]).stdout);
+    assert.equal(chkWarn.ok, true);
+    assert.ok(chkWarn.warnings.some((w) => w.includes("200")));
+  });
+
+  // T30 Hooks 升级（跨机相对路径、SessionStart 注入、Stop 智能去重、PreCompact 与 PreToolUse 拦截）
+  test("T30 Hooks 升级（跨机相对路径、SessionStart 注入、Stop 智能去重、PreCompact 与 PreToolUse 拦截）", () => {
+    const dir = path.join(tmpRoot, "t30-hooks-v2");
+    fs.mkdirSync(path.join(dir, ".claude"), { recursive: true });
+    fs.mkdirSync(path.join(dir, ".cursor"), { recursive: true });
+
+    const rInit = JSON.parse(runNode(INIT_JS, ["--target", dir, "--copy-skill", "--auto-hooks", "--json"]).stdout);
+    assert.ok(rInit.hooks.installed.includes("claude"));
+    const claudeCfg = JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf8"));
+    const ssCmd = claudeCfg.hooks.SessionStart[0].hooks[0].command;
+    assert.ok(ssCmd.includes('".agents/skills/awp/scripts/hooks.mjs"'));
+    assert.ok(claudeCfg.hooks.PreCompact && claudeCfg.hooks.PreCompact.length === 1);
+    assert.ok(claudeCfg.hooks.PreToolUse && claudeCfg.hooks.PreToolUse.length === 1);
+
+    // 配置 safetyGates 与带白名单任务
+    const wsPath = path.join(dir, ".awp", "workspace.json");
+    const ws = JSON.parse(fs.readFileSync(wsPath, "utf8"));
+    ws.safetyGates = ["git push --force", "DROP TABLE"];
+    fs.writeFileSync(wsPath, `${JSON.stringify(ws, null, 2)}\n`, "utf8");
+
+    assert.equal(runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "HK2-01", "--goal", "测试 Hooks v2"]).status, 0);
+    const plan = JSON.stringify([{ id: "S1", title: "仅改 allowed", status: "in_progress", filesWhitelist: ["src/ok.js"] }]);
+    assert.equal(runNode(CLI_JS, ["task", "plan", "--target", dir, "--steps-json", plan]).status, 0);
+    assert.equal(
+      runNode(CLI_JS, ["deadend", "add", "--target", dir, "--approach", "绕过网关", "--reason", "测试会失败", "--avoid", "勿绕过"]).status,
+      0,
+    );
+
+    // SessionStart 注入真实 deadEnds 上下文
+    const ssOut = JSON.parse(runNode(CLI_JS, ["hooks", "run", "session-start", "--target", dir, "--json"]).stdout);
+    assert.ok(ssOut.additionalContext.includes("绕过网关"));
+    assert.equal(ssOut.hookSpecificOutput.hookEventName, "SessionStart");
+
+    // Stop 连续运行两次且代码树未变：第二次跳过冗余快照
+    const stop1 = JSON.parse(runNode(CLI_JS, ["hooks", "run", "stop", "--target", dir, "--json"]).stdout);
+    assert.equal(stop1.skippedSnapshot, null);
+    const stop2 = JSON.parse(runNode(CLI_JS, ["hooks", "run", "stop", "--target", dir, "--json"]).stdout);
+    assert.equal(stop2.skippedSnapshot, "unchanged-tree");
+
+    // PreCompact 生成压缩前摘要
+    const pcOut = JSON.parse(runNode(CLI_JS, ["hooks", "run", "pre-compact", "--target", dir, "--json"]).stdout);
+    assert.ok(pcOut.compactSummary.includes("HK2-01"));
+    assert.equal(pcOut.hookSpecificOutput.hookEventName, "PreCompact");
+
+    // PreToolUse 白名单放行与越界拦截（退出码 2）
+    const allowFile = runNode(CLI_JS, ["hooks", "run", "pre-tool", "--target", dir, "--file", "src/ok.js", "--json"]);
+    assert.equal(allowFile.status, 0);
+    assert.equal(JSON.parse(allowFile.stdout).allowed, true);
+
+    const denyFile = runNode(CLI_JS, ["hooks", "run", "pre-tool", "--target", dir, "--file", "src/other.js", "--json"]);
+    assert.equal(denyFile.status, 2);
+    assert.equal(JSON.parse(denyFile.stdout).reason, "whitelist-violation");
+
+    const denyGate = runNode(CLI_JS, ["hooks", "run", "pre-tool", "--target", dir, "--cmd", "git push --force origin main", "--json"]);
+    assert.equal(denyGate.status, 2);
+    assert.equal(JSON.parse(denyGate.stdout).reason, "safety-gate");
+  });
+
+  // T31 MCP v1.1.0 进程内直调、resources/*、prompts/* 与记忆新动作实测
+  test("T31 MCP v1.1.0 进程内直调、resources/*、prompts/* 与记忆新动作实测", async () => {
+    const dir = path.join(tmpRoot, "t31-mcp-v2");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+    assert.equal(runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "MCP2-01", "--goal", "测试 MCP v1.1.0 能力"]).status, 0);
+    assert.equal(
+      runNode(CLI_JS, ["deadend", "add", "--target", dir, "--approach", "暴力覆盖", "--reason", "丢失数据", "--global"]).status,
+      0,
+    );
+
+    const child = spawn(process.execPath, [CLI_JS, "mcp", "serve"], {
+      cwd: dir,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stderrText = "";
+    child.stderr.on("data", (d) => {
+      stderrText += d;
+    });
+
+    const pending = new Map();
+    let lineBuf = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      lineBuf += chunk;
+      let idx;
+      while ((idx = lineBuf.indexOf("\n")) !== -1) {
+        const raw = lineBuf.slice(0, idx).trim();
+        lineBuf = lineBuf.slice(idx + 1);
+        if (!raw) continue;
+        const msg = JSON.parse(raw);
+        if (msg.id !== undefined && pending.has(msg.id)) {
+          pending.get(msg.id)(msg);
+          pending.delete(msg.id);
+        }
+      }
+    });
+
+    function rpcCall(id, method, params = {}) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`T31 MCP 超时: id=${id} method=${method} stderr=${stderrText}`));
+        }, 10000);
+        pending.set(id, (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      });
+    }
+
+    try {
+      const initMsg = await rpcCall(1, "initialize", { protocolVersion: "2024-11-05" });
+      assert.equal(initMsg.result.serverInfo.version, "1.1.0");
+      assert.ok(initMsg.result.capabilities.resources);
+      assert.ok(initMsg.result.capabilities.prompts);
+
+      const resList = await rpcCall(2, "resources/list", {});
+      const uris = resList.result.resources.map((r) => r.uri);
+      assert.ok(uris.includes("awp://context"));
+      assert.ok(uris.includes("awp://deadends"));
+
+      const resCtx = await rpcCall(3, "resources/read", { uri: "awp://context" });
+      assert.equal(JSON.parse(resCtx.result.contents[0].text).taskId, "MCP2-01");
+
+      const promptList = await rpcCall(4, "prompts/list", {});
+      assert.ok(promptList.result.prompts.some((p) => p.name === "awp_resume_session"));
+      const promptGet = await rpcCall(5, "prompts/get", { name: "awp_resume_session", arguments: { target: dir } });
+      assert.ok(promptGet.result.messages[0].content.text.includes("暴力覆盖"));
+
+      // awp_memory_manage 新动作：save -> append -> patch -> consolidate
+      const m1 = await rpcCall(6, "tools/call", {
+        name: "awp_memory_manage",
+        arguments: { target: dir, action: "save", topic: "arch", title: "架构", type: "decision", content: "初始内容 A" },
+      });
+      assert.equal(m1.result.isError, false, m1.result.content[0].text);
+
+      const m2 = await rpcCall(7, "tools/call", {
+        name: "awp_memory_manage",
+        arguments: { target: dir, action: "append", topic: "arch", content: "追加内容 B" },
+      });
+      assert.equal(m2.result.isError, false, m2.result.content[0].text);
+
+      const m3 = await rpcCall(8, "tools/call", {
+        name: "awp_memory_manage",
+        arguments: { target: dir, action: "patch", topic: "arch", oldText: "初始内容 A", newText: "修正内容 A" },
+      });
+      assert.equal(m3.result.isError, false, m3.result.content[0].text);
+
+      const m4 = await rpcCall(9, "tools/call", {
+        name: "awp_memory_manage",
+        arguments: { target: dir, action: "consolidate", apply: true },
+      });
+      assert.equal(m4.result.isError, false, m4.result.content[0].text);
+      assert.ok(JSON.parse(m4.result.content[0].text).promotionCandidates.length >= 1);
+
+      const exitPromise = new Promise((resolve) => child.on("close", (code) => resolve(code)));
+      child.stdin.end();
+      assert.equal(await exitPromise, 0);
+    } finally {
+      if (!child.killed) {
+        try {
+          child.kill();
+        } catch {
+          // Ignore cleanup error
+        }
+      }
+    }
+  });
+
   let passed = 0;
   try {
     for (const t of tests) {

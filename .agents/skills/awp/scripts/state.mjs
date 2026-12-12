@@ -13,6 +13,8 @@ import {
   parseTaskAndHandoff,
   readFileBufferChecked,
   readJsonl,
+  sha256Buffer,
+  sha256Text,
   writeUtf8NoBom,
 } from "./_shared.mjs";
 
@@ -181,19 +183,89 @@ export function renderHandoffMarkdown(targetRoot, state, deadEnds, effectiveResu
   return `${lines.join("\n")}\n`;
 }
 
-export function saveStateAndRender(targetRoot, state) {
+export function detectMarkdownDrift(targetRoot, state) {
+  const awpDir = path.join(path.resolve(targetRoot), ".awp");
+  const hashes = state?.renderedHashes || null;
+  if (!hashes) {
+    return { driftDetected: false, driftedFiles: [], hashes: null };
+  }
+  const driftedFiles = [];
+  const taskPath = path.join(awpDir, "TASK.md");
+  const handoffPath = path.join(awpDir, "HANDOFF.md");
+  if (hashes.taskMd && fs.existsSync(taskPath)) {
+    const diskHash = sha256Text(readFileBufferChecked(taskPath).text);
+    if (diskHash !== hashes.taskMd) driftedFiles.push(".awp/TASK.md");
+  }
+  if (hashes.handoffMd && fs.existsSync(handoffPath)) {
+    const diskHash = sha256Text(readFileBufferChecked(handoffPath).text);
+    if (diskHash !== hashes.handoffMd) driftedFiles.push(".awp/HANDOFF.md");
+  }
+  return { driftDetected: driftedFiles.length > 0, driftedFiles, hashes };
+}
+
+export function captureChangedFilesBaseline(targetRoot) {
+  const absRoot = path.resolve(targetRoot);
+  const changed = getChangedCodeFiles(absRoot);
+  const baseline = {};
+  for (const rel of changed) {
+    const full = path.resolve(absRoot, ...rel.split("/"));
+    const st = lstatSafe(full);
+    if (st && !st.isSymbolicLink() && st.isFile()) {
+      baseline[rel] = sha256Buffer(fs.readFileSync(full));
+    } else {
+      baseline[rel] = null;
+    }
+  }
+  return baseline;
+}
+
+export function saveStateAndRender(targetRoot, state, { detectDrift = false } = {}) {
   const awpDir = path.join(path.resolve(targetRoot), ".awp");
   if (!fs.existsSync(awpDir)) {
     throw new Error(`目标目录尚未初始化 AWP 工作区: ${targetRoot}`);
   }
+  const deadEnds = loadDeadEnds(targetRoot, { taskId: state.taskId });
+  const effective = computeEffectiveVerifications(targetRoot, state);
+  const taskPath = path.join(awpDir, "TASK.md");
+  const handoffPath = path.join(awpDir, "HANDOFF.md");
+
+  let driftedFiles = [];
+  if (detectDrift && state.renderedHashes) {
+    driftedFiles = detectMarkdownDrift(targetRoot, state).driftedFiles;
+  }
+
+  const nextTaskMd = renderTaskMarkdown(state);
+  const nextHandoffMd = renderHandoffMarkdown(targetRoot, state, deadEnds, effective);
+  const nextHashes = { ...(state.renderedHashes || {}) };
+
+  if (!driftedFiles.includes(".awp/TASK.md")) {
+    writeUtf8NoBom(taskPath, nextTaskMd);
+    nextHashes.taskMd = sha256Text(nextTaskMd);
+  }
+  if (!driftedFiles.includes(".awp/HANDOFF.md")) {
+    writeUtf8NoBom(handoffPath, nextHandoffMd);
+    nextHashes.handoffMd = sha256Text(nextHandoffMd);
+  }
+
+  state.renderedHashes = nextHashes;
   state.updatedAt = new Date().toISOString();
   writeUtf8NoBom(getStatePath(targetRoot), `${JSON.stringify(state, null, 2)}\n`);
 
-  const deadEnds = loadDeadEnds(targetRoot, { taskId: state.taskId });
-  const effective = computeEffectiveVerifications(targetRoot, state);
-  writeUtf8NoBom(path.join(awpDir, "TASK.md"), renderTaskMarkdown(state));
-  writeUtf8NoBom(path.join(awpDir, "HANDOFF.md"), renderHandoffMarkdown(targetRoot, state, deadEnds, effective));
-  return { state, effective, deadEnds };
+  if (driftedFiles.length > 0) {
+    appendJournal(targetRoot, {
+      type: "render.drift_detected",
+      taskId: state.taskId,
+      driftedFiles,
+    });
+  }
+
+  return {
+    state,
+    effective,
+    deadEnds,
+    driftDetected: driftedFiles.length > 0,
+    driftedFiles,
+  };
 }
 
 function getHeadCommit(targetRoot) {
@@ -249,11 +321,12 @@ function normalizeStepContract(rawStep, index, existingStep = null) {
     trust: rawStep.trust || existingStep?.trust || "claimed",
     note: rawStep.note !== undefined ? rawStep.note : existingStep?.note || null,
     ownerAgent: rawStep.ownerAgent !== undefined ? rawStep.ownerAgent : existingStep?.ownerAgent || null,
+    baselineHashes: rawStep.baselineHashes !== undefined ? rawStep.baselineHashes : existingStep?.baselineHashes || null,
     updatedAt: new Date().toISOString(),
   };
 }
 
-function cmdTaskStart(targetRoot, opts) {
+export function taskStart(targetRoot, opts = {}) {
   const taskId = String(opts.id || "").trim();
   const goal = String(opts.goal || "").trim();
   if (!taskId || !goal) {
@@ -302,19 +375,20 @@ function cmdTaskStart(targetRoot, opts) {
   return { ok: true, state: saved.state };
 }
 
-function cmdTaskPlan(targetRoot, opts) {
+export function taskPlan(targetRoot, opts = {}) {
   const state = loadState(targetRoot);
   if (!state) {
     throw new Error("未找到 .awp/state.json，请先运行 awp task start");
   }
-  const rawArg = opts["steps-json"];
+  const rawArg = opts["steps-json"] || opts.stepsJson;
   if (!rawArg) {
     throw new Error("task plan 必须提供 --steps-json <JSON或@文件路径>");
   }
-  const jsonText = rawArg.startsWith("@")
-    ? readFileBufferChecked(path.resolve(targetRoot, rawArg.slice(1))).text
-    : rawArg;
-  const parsedSteps = JSON.parse(jsonText);
+  const jsonText =
+    typeof rawArg === "string" && rawArg.startsWith("@")
+      ? readFileBufferChecked(path.resolve(targetRoot, rawArg.slice(1))).text
+      : rawArg;
+  const parsedSteps = typeof jsonText === "string" ? JSON.parse(jsonText) : jsonText;
   if (!Array.isArray(parsedSteps) || parsedSteps.length === 0) {
     throw new Error("--steps-json 必须是非空 JSON 数组");
   }
@@ -323,7 +397,7 @@ function cmdTaskPlan(targetRoot, opts) {
   for (let i = 0; i < parsedSteps.length; i++) {
     const id = String(parsedSteps[i].id || `S${i + 1}`).trim();
     const prev = existingMap.get(id);
-    if (prev && prev.trust === "human-locked" && !opts["force-unlock"]) {
+    if (prev && prev.trust === "human-locked" && !opts["force-unlock"] && !opts.forceUnlock) {
       throw new Error(`步骤 ${id} 处于 human-locked 保护状态，禁止模型覆盖（需传 --force-unlock）。`);
     }
   }
@@ -343,12 +417,12 @@ function cmdTaskPlan(targetRoot, opts) {
   return { ok: true, state: saved.state };
 }
 
-function cmdTaskStep(targetRoot, opts) {
+export function taskStep(targetRoot, opts = {}) {
   const state = loadState(targetRoot);
   if (!state) {
     throw new Error("未找到 .awp/state.json，请先运行 awp task start");
   }
-  const stepId = String(opts.id || "").trim();
+  const stepId = String(opts.id || opts.stepId || "").trim();
   const nextStatus = String(opts.status || "").trim();
   if (!stepId || !nextStatus) {
     throw new Error("task step 必须提供 --id <步骤ID> 与 --status <pending|in_progress|done|blocked>");
@@ -364,11 +438,14 @@ function cmdTaskStep(targetRoot, opts) {
   if (!step) {
     throw new Error(`未找到步骤 "${stepId}"`);
   }
-  if (step.trust === "human-locked" && !opts["force-unlock"]) {
+  if (step.trust === "human-locked" && !opts["force-unlock"] && !opts.forceUnlock) {
     throw new Error(`步骤 ${stepId} 已被人工锁定 (human-locked)，禁止模型改写（如确需人工解锁请传 --force-unlock）。`);
   }
 
   step.status = nextStatus;
+  if (nextStatus === "in_progress") {
+    step.baselineHashes = captureChangedFilesBaseline(targetRoot);
+  }
   if (opts.note !== undefined) step.note = opts.note;
   if (opts.trust) step.trust = opts.trust;
   if (opts.agent) step.ownerAgent = opts.agent;
@@ -393,7 +470,7 @@ function cmdTaskStep(targetRoot, opts) {
   return { ok: true, step, state: saved.state };
 }
 
-function cmdTaskComplete(targetRoot, opts) {
+export function taskComplete(targetRoot, opts = {}) {
   const state = loadState(targetRoot);
   if (!state) {
     throw new Error("未找到 .awp/state.json，请先运行 awp task start");
@@ -401,6 +478,38 @@ function cmdTaskComplete(targetRoot, opts) {
   if (state.escalation && state.escalation.required) {
     throw new Error(`任务处于熔断挂起状态 (${state.escalation.reason})，请先运行 awp verify resolve 解卡。`);
   }
+
+  const force = Boolean(opts.force);
+  const strict = Boolean(opts.strict);
+  const effective = computeEffectiveVerifications(targetRoot, state);
+
+  if (!force) {
+    const items = effective.items || [];
+    const freshAttestedCount = items.filter(
+      (v) => v.effectiveTrust === "attested" || v.effectiveTrust === "human-locked",
+    ).length;
+    const lastVer = items.length > 0 ? items[items.length - 1] : null;
+    if (lastVer && lastVer.effectiveTrust === "failed") {
+      throw new Error(
+        `最近一次验证 "${lastVer.cmd}" 未通过 (exit=${lastVer.exitCode})，请修复并重验后再标记完成（或传 --force）。`,
+      );
+    }
+    if (effective.stale.length > 0 && freshAttestedCount === 0) {
+      throw new Error(
+        `存在 ${effective.stale.length} 条已失效 (stale) 的验证证据且当前代码树尚无有效 attested 验证，请先复跑验证（或传 --force 强制完成）。`,
+      );
+    }
+    if (strict) {
+      const incomplete = (state.steps || []).filter((s) => s.status !== "done");
+      if (incomplete.length > 0) {
+        throw new Error(`严格完成模式要求所有步骤为 done，当前未完成: ${incomplete.map((s) => s.id).join(", ")}`);
+      }
+      if (freshAttestedCount === 0) {
+        throw new Error("严格完成模式要求至少 1 条有效非 stale 的 attested 验证证据。");
+      }
+    }
+  }
+
   for (const s of state.steps || []) {
     if (s.status !== "done") {
       s.status = "done";
@@ -413,12 +522,28 @@ function cmdTaskComplete(targetRoot, opts) {
     taskId: state.taskId,
     agent: opts.agent || null,
     note: opts.note || null,
+    forced: force,
   });
   const saved = saveStateAndRender(targetRoot, state);
   return { ok: true, state: saved.state };
 }
 
-function cmdDeadendAdd(targetRoot, opts) {
+export function taskSync(targetRoot) {
+  const state = loadState(targetRoot);
+  if (!state) {
+    throw new Error("未找到 .awp/state.json");
+  }
+  const drift = detectMarkdownDrift(targetRoot, state);
+  return {
+    ok: true,
+    taskId: state.taskId,
+    driftDetected: drift.driftDetected,
+    driftedFiles: drift.driftedFiles,
+    hasBaselineHashes: Boolean(drift.hashes),
+  };
+}
+
+export function deadendAdd(targetRoot, opts = {}) {
   const approach = String(opts.approach || "").trim();
   const reason = String(opts.reason || "").trim();
   if (!approach || !reason) {
@@ -426,20 +551,21 @@ function cmdDeadendAdd(targetRoot, opts) {
   }
 
   const state = loadState(targetRoot);
-  let taskId = state?.taskId || null;
-  if (!taskId) {
-    const taskPath = path.join(targetRoot, ".awp", "TASK.md");
-    const handoffPath = path.join(targetRoot, ".awp", "HANDOFF.md");
-    const tTxt = fs.existsSync(taskPath) ? readFileBufferChecked(taskPath).text : "";
-    const hTxt = fs.existsSync(handoffPath) ? readFileBufferChecked(handoffPath).text : "";
-    const parsed = parseTaskAndHandoff(tTxt, hTxt);
-    taskId = parsed.taskId && parsed.taskId !== "无" ? parsed.taskId : "global";
-  }
+  const taskId = opts.global
+    ? "global"
+    : (() => {
+        if (state?.taskId) return state.taskId;
+        const taskPath = path.join(targetRoot, ".awp", "TASK.md");
+        const handoffPath = path.join(targetRoot, ".awp", "HANDOFF.md");
+        const tTxt = fs.existsSync(taskPath) ? readFileBufferChecked(taskPath).text : "";
+        const hTxt = fs.existsSync(handoffPath) ? readFileBufferChecked(handoffPath).text : "";
+        const parsed = parseTaskAndHandoff(tTxt, hTxt);
+        return parsed.taskId && parsed.taskId !== "无" ? parsed.taskId : "global";
+      })();
 
   const files = opts.files
-    ? String(opts.files)
-        .split(",")
-        .map((s) => s.trim().replace(/\\/g, "/"))
+    ? (Array.isArray(opts.files) ? opts.files : String(opts.files).split(","))
+        .map((s) => String(s).trim().replace(/\\/g, "/"))
         .filter(Boolean)
     : [];
 
@@ -466,9 +592,18 @@ function cmdDeadendAdd(targetRoot, opts) {
     });
   }
   if (state) {
-    saveStateAndRender(targetRoot, state);
+    saveStateAndRender(targetRoot, state, { detectDrift: true });
   }
   return { ok: true, entry };
+}
+
+export function deadendList(targetRoot, opts = {}) {
+  const state = loadState(targetRoot);
+  const rows = loadDeadEnds(targetRoot, {
+    taskId: state?.taskId || null,
+    includeAll: Boolean(opts.all),
+  });
+  return { ok: true, count: rows.length, deadEnds: rows };
 }
 
 function printHelp() {
@@ -478,10 +613,11 @@ function printHelp() {
   awp task start    --id ID --goal TEXT [--steps "s1|s2"] [--acceptance "a1|a2"] [--tier high|standard|mechanical]
   awp task plan     --steps-json <JSON|@file> [--force-unlock]
   awp task step     --id S1 --status pending|in_progress|done|blocked [--note TEXT] [--trust claimed|human-locked]
-  awp task complete [--note TEXT]
+  awp task complete [--note TEXT] [--strict] [--force]
   awp task status   [--target DIR] [--json]
   awp task render   [--target DIR] [--json]
-  awp deadend add   --approach TEXT --reason TEXT [--evidence TEXT] [--files a,b] [--avoid TEXT]
+  awp task sync     [--target DIR] [--json]
+  awp deadend add   --approach TEXT --reason TEXT [--evidence TEXT] [--files a,b] [--avoid TEXT] [--global]
   awp deadend list  [--all] [--target DIR] [--json]`);
 }
 
@@ -518,27 +654,34 @@ function main() {
   try {
     if (group === "task") {
       if (sub === "start") {
-        const res = cmdTaskStart(targetRoot, opts);
+        const res = taskStart(targetRoot, opts);
         if (opts.json) console.log(JSON.stringify(res, null, 2));
         else console.log(`已开启任务 ${res.state.taskId}（${res.state.steps.length} 项清单）并渲染 TASK.md / HANDOFF.md`);
         return;
       }
       if (sub === "plan") {
-        const res = cmdTaskPlan(targetRoot, opts);
+        const res = taskPlan(targetRoot, opts);
         if (opts.json) console.log(JSON.stringify(res, null, 2));
         else console.log(`已更新任务 ${res.state.taskId} 微任务契约（${res.state.steps.length} 项）`);
         return;
       }
       if (sub === "step") {
-        const res = cmdTaskStep(targetRoot, opts);
+        const res = taskStep(targetRoot, opts);
         if (opts.json) console.log(JSON.stringify(res, null, 2));
         else console.log(`已更新步骤 ${res.step.id} -> ${res.step.status} [${res.step.trust}]`);
         return;
       }
       if (sub === "complete") {
-        const res = cmdTaskComplete(targetRoot, opts);
+        const res = taskComplete(targetRoot, opts);
         if (opts.json) console.log(JSON.stringify(res, null, 2));
         else console.log(`已完成任务 ${res.state.taskId} 并更新 TASK.md / HANDOFF.md`);
+        return;
+      }
+      if (sub === "sync") {
+        const res = taskSync(targetRoot);
+        if (opts.json) console.log(JSON.stringify(res, null, 2));
+        else if (res.driftDetected) console.log(`检测到手改漂移 (${res.taskId}): ${res.driftedFiles.join(", ")}（未覆盖，可用 task render 强制刷新）`);
+        else console.log(`TASK.md 与 HANDOFF.md 与 state.json 保持同步 (${res.taskId})`);
         return;
       }
       if (sub === "status" || sub === "render") {
@@ -557,19 +700,16 @@ function main() {
 
     if (group === "deadend") {
       if (sub === "add") {
-        const res = cmdDeadendAdd(targetRoot, opts);
+        const res = deadendAdd(targetRoot, opts);
         if (opts.json) console.log(JSON.stringify(res, null, 2));
         else console.log(`已记录已否决路径 ${res.entry.id}: ${res.entry.approach} -> ${res.entry.reason}`);
         return;
       }
       if (sub === "list") {
-        const state = loadState(targetRoot);
-        const rows = loadDeadEnds(targetRoot, {
-          taskId: state?.taskId || null,
-          includeAll: Boolean(opts.all),
-        });
+        const res = deadendList(targetRoot, opts);
+        const rows = res.deadEnds;
         if (opts.json) {
-          console.log(JSON.stringify({ ok: true, count: rows.length, deadEnds: rows }, null, 2));
+          console.log(JSON.stringify(res, null, 2));
         } else {
           console.log(`已否决路径列表 (共 ${rows.length} 条):`);
           for (const d of rows) {

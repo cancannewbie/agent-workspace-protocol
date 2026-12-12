@@ -8,10 +8,12 @@ import {
   matchSimpleGlob,
   parseArgs,
   readFileBufferChecked,
+  readJsonl,
   sha256Buffer,
   toValidSkillName,
   writeUtf8NoBom,
 } from "./_shared.mjs";
+import { appendJournal } from "./state.mjs";
 
 function unquoteYaml(val) {
   const s = String(val || "").trim();
@@ -21,6 +23,9 @@ function unquoteYaml(val) {
   return s;
 }
 
+const VALID_MEMORY_TYPES = new Set(["decision", "feedback", "pitfall", "reference", "user"]);
+const VALID_ANCHOR_MODES = new Set(["smart", "strict"]);
+
 export function parseMemoryMarkdown(markdown) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
   if (!match) {
@@ -28,6 +33,8 @@ export function parseMemoryMarkdown(markdown) {
       hasFrontmatter: false,
       meta: {
         title: null,
+        type: "decision",
+        anchorMode: "smart",
         status: "active",
         anchors: [],
         triggers: [],
@@ -42,6 +49,8 @@ export function parseMemoryMarkdown(markdown) {
 
   const meta = {
     title: null,
+    type: "decision",
+    anchorMode: "smart",
     status: "active",
     anchors: [],
     triggers: [],
@@ -104,6 +113,8 @@ export function parseMemoryMarkdown(markdown) {
 export function serializeMemoryMarkdown(meta, body) {
   const fm = ["---"];
   if (meta.title) fm.push(`title: ${JSON.stringify(meta.title)}`);
+  if (meta.type && meta.type !== "decision") fm.push(`type: ${meta.type}`);
+  if (meta.anchorMode && meta.anchorMode !== "smart") fm.push(`anchorMode: ${meta.anchorMode}`);
   fm.push(`status: ${meta.status || "active"}`);
   if (Array.isArray(meta.anchors) && meta.anchors.length > 0) {
     fm.push("anchors:");
@@ -171,6 +182,7 @@ export function auditMemories(targetRoot, { update = false } = {}) {
     const issues = [];
 
     if (meta.status !== "retired" && Array.isArray(meta.anchors) && meta.anchors.length > 0) {
+      const anchorMode = VALID_ANCHOR_MODES.has(meta.anchorMode) ? meta.anchorMode : "smart";
       for (const anchor of meta.anchors) {
         const { file, symbol } = splitAnchor(anchor);
         if (!file) continue;
@@ -187,8 +199,9 @@ export function auditMemories(targetRoot, { update = false } = {}) {
             issues.push({ anchor, reason: "symbol-missing" });
           }
         }
+        const shouldCheckFileHash = anchorMode === "strict" || !symbol;
         const expectedHash = meta.anchorHashes?.[file];
-        if (expectedHash && sha256Buffer(buf) !== expectedHash) {
+        if (shouldCheckFileHash && expectedHash && sha256Buffer(buf) !== expectedHash) {
           issues.push({ anchor, reason: "anchor-modified" });
         }
       }
@@ -207,6 +220,8 @@ export function auditMemories(targetRoot, { update = false } = {}) {
       topic: entry.topic,
       relPath: entry.relPath,
       title: meta.title || entry.topic,
+      type: meta.type || "decision",
+      anchorMode: meta.anchorMode || "smart",
       status: nextStatus,
       anchors: meta.anchors,
       triggers: meta.triggers,
@@ -221,12 +236,22 @@ export function auditMemories(targetRoot, { update = false } = {}) {
   return { total: items.length, suspect, items };
 }
 
-export function recallMemories(targetRoot, { files = [], query = "" } = {}) {
+function tokenizeQuery(query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return [];
+  const parts = q
+    .split(/[\s,，。；;:/\\|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set([q, ...parts])];
+}
+
+export function recallMemoriesWithBudget(targetRoot, { files = [], query = "", maxChars = 4000, maxItems = 5 } = {}) {
   const absRoot = path.resolve(targetRoot);
   const entries = listMemoryFiles(absRoot);
   const normFiles = files.map((f) => String(f).replace(/\\/g, "/").replace(/^\.\//, "")).filter(Boolean);
-  const qLower = String(query || "").trim().toLowerCase();
-  const matched = [];
+  const tokens = tokenizeQuery(query);
+  const candidates = [];
 
   for (const entry of entries) {
     const rawText = readFileBufferChecked(entry.filePath).text;
@@ -235,36 +260,102 @@ export function recallMemories(targetRoot, { files = [], query = "" } = {}) {
     if (meta.status === "retired") continue;
 
     const matchedBy = [];
+    let score = 0;
+
     for (const f of normFiles) {
       for (const anchor of meta.anchors || []) {
         const { file } = splitAnchor(anchor);
-        if (file === f) matchedBy.push(`anchor:${anchor}`);
+        if (file === f) {
+          matchedBy.push(`anchor:${anchor}`);
+          score += 100;
+        }
       }
       for (const trig of meta.triggers || []) {
-        if (matchSimpleGlob(f, trig)) matchedBy.push(`trigger:${trig}`);
+        if (matchSimpleGlob(f, trig)) {
+          matchedBy.push(`trigger:${trig}`);
+          score += 50;
+        }
       }
     }
 
-    if (qLower) {
-      const haystacks = [entry.topic, meta.title || "", ...(meta.triggers || [])];
-      if (haystacks.some((h) => h.toLowerCase().includes(qLower))) {
-        matchedBy.push(`query:${query}`);
+    if (tokens.length > 0) {
+      const topicLower = entry.topic.toLowerCase();
+      const titleLower = String(meta.title || "").toLowerCase();
+      const typeLower = String(meta.type || "decision").toLowerCase();
+      const triggersLower = (meta.triggers || []).map((t) => t.toLowerCase());
+      const bodyLower = parsed.body.toLowerCase();
+
+      for (const tok of tokens) {
+        if (topicLower.includes(tok) || titleLower.includes(tok) || triggersLower.some((t) => t.includes(tok)) || typeLower === tok) {
+          matchedBy.push(`query:${tok}`);
+          score += 30;
+        } else if (bodyLower.includes(tok)) {
+          matchedBy.push(`body:${tok}`);
+          score += 10;
+        }
       }
     }
 
     if (matchedBy.length > 0) {
-      matched.push({
+      candidates.push({
         topic: entry.topic,
         relPath: entry.relPath,
         title: meta.title || entry.topic,
+        type: meta.type || "decision",
         status: meta.status || "active",
+        score,
         matchedBy: [...new Set(matchedBy)],
         body: parsed.body.trim(),
       });
     }
   }
 
-  return matched;
+  candidates.sort((a, b) => b.score - a.score || a.topic.localeCompare(b.topic));
+
+  const budgetChars = Number.isFinite(Number(maxChars)) && Number(maxChars) > 0 ? Number(maxChars) : 4000;
+  const itemLimit = Number.isFinite(Number(maxItems)) && Number(maxItems) > 0 ? Number(maxItems) : 5;
+
+  const matched = [];
+  let usedChars = 0;
+  let truncated = false;
+
+  for (const item of candidates) {
+    if (matched.length >= itemLimit) {
+      truncated = true;
+      break;
+    }
+    const remaining = budgetChars - usedChars;
+    if (remaining <= 0) {
+      truncated = true;
+      break;
+    }
+    let body = item.body;
+    let bodyTruncated = false;
+    if (body.length > remaining) {
+      const sliceLen = Math.max(0, remaining - 20);
+      body = sliceLen > 0 ? `${body.slice(0, sliceLen)}...(truncated)` : "...(truncated)";
+      bodyTruncated = true;
+      truncated = true;
+    }
+    usedChars += body.length;
+    matched.push({
+      ...item,
+      body,
+      truncated: bodyTruncated,
+    });
+  }
+
+  return {
+    matched,
+    totalCandidates: candidates.length,
+    usedChars,
+    budgetChars,
+    truncated,
+  };
+}
+
+export function recallMemories(targetRoot, opts = {}) {
+  return recallMemoriesWithBudget(targetRoot, opts).matched;
 }
 
 function updateMemoryIndex(targetRoot, fileName, title, whenText, { markRetired = false } = {}) {
@@ -316,20 +407,31 @@ function computeAnchorHashes(targetRoot, anchors) {
 }
 
 function splitCsv(raw) {
-  if (!raw || !String(raw).trim()) return [];
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map((s) => String(s).trim()).filter(Boolean);
+  if (!String(raw).trim()) return [];
   return String(raw)
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 }
 
-function cmdSave(targetRoot, opts) {
+export function saveMemory(targetRoot, opts = {}) {
   const rawTopic = String(opts.topic || "").trim();
   const title = String(opts.title || rawTopic).trim();
   const content = String(opts.content || "").trim();
   if (!rawTopic || !content) {
     throw new Error("memory save 必须提供 --topic <slug> 与 --content <正文>");
   }
+  const type = opts.type ? String(opts.type).trim().toLowerCase() : "decision";
+  if (!VALID_MEMORY_TYPES.has(type)) {
+    throw new Error(`无效记忆类型 "${type}"（可选: decision | feedback | pitfall | reference | user）`);
+  }
+  const anchorMode = opts.anchorMode || opts["anchor-mode"] ? String(opts.anchorMode || opts["anchor-mode"]).trim().toLowerCase() : "smart";
+  if (!VALID_ANCHOR_MODES.has(anchorMode)) {
+    throw new Error(`无效锚点模式 "${anchorMode}"（可选: smart | strict）`);
+  }
+
   const topic = toValidSkillName(rawTopic);
   const fileName = `${topic}.md`;
   const memDir = path.join(path.resolve(targetRoot), ".awp", "memory");
@@ -343,6 +445,8 @@ function cmdSave(targetRoot, opts) {
 
   const meta = {
     title,
+    type,
+    anchorMode,
     status: "active",
     anchors,
     triggers,
@@ -362,7 +466,55 @@ function cmdSave(targetRoot, opts) {
   return { ok: true, topic, relPath: `.awp/memory/${fileName}`, meta };
 }
 
-function cmdConfirm(targetRoot, opts) {
+export function appendMemory(targetRoot, opts = {}) {
+  const rawTopic = String(opts.topic || "").trim();
+  const content = String(opts.content || "").trim();
+  if (!rawTopic || !content) {
+    throw new Error("memory append 必须提供 --topic <slug> 与 --content <追加正文>");
+  }
+  const topic = toValidSkillName(rawTopic);
+  const filePath = path.join(path.resolve(targetRoot), ".awp", "memory", `${topic}.md`);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`未找到记忆文件: .awp/memory/${topic}.md（请先使用 save 创建）`);
+  }
+  const parsed = parseMemoryMarkdown(readFileBufferChecked(filePath).text);
+  const meta = parsed.meta;
+  const extraAnchors = splitCsv(opts.anchors).map((a) => a.replace(/\\/g, "/"));
+  const extraTriggers = splitCsv(opts.triggers).map((t) => t.replace(/\\/g, "/"));
+  meta.anchors = [...new Set([...(meta.anchors || []), ...extraAnchors])];
+  meta.triggers = [...new Set([...(meta.triggers || []), ...extraTriggers])];
+  meta.anchorHashes = computeAnchorHashes(targetRoot, meta.anchors);
+  meta.verifiedAt = new Date().toISOString();
+
+  const nextBody = `${parsed.body.trimEnd()}\n\n${content}\n`;
+  writeUtf8NoBom(filePath, serializeMemoryMarkdown(meta, nextBody));
+  return { ok: true, topic, relPath: `.awp/memory/${topic}.md`, meta };
+}
+
+export function patchMemory(targetRoot, opts = {}) {
+  const rawTopic = String(opts.topic || "").trim();
+  const oldText = opts.old !== undefined ? String(opts.old) : opts.oldText !== undefined ? String(opts.oldText) : "";
+  const newText = opts.new !== undefined ? String(opts.new) : opts.newText !== undefined ? String(opts.newText) : "";
+  if (!rawTopic || !oldText) {
+    throw new Error("memory patch 必须提供 --topic <slug> 与 --old <待替换片段>");
+  }
+  const topic = toValidSkillName(rawTopic);
+  const filePath = path.join(path.resolve(targetRoot), ".awp", "memory", `${topic}.md`);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`未找到记忆文件: .awp/memory/${topic}.md`);
+  }
+  const parsed = parseMemoryMarkdown(readFileBufferChecked(filePath).text);
+  if (!parsed.body.includes(oldText)) {
+    throw new Error(`记忆 .awp/memory/${topic}.md 中未找到匹配片段`);
+  }
+  const nextBody = parsed.body.replaceAll(oldText, newText);
+  const meta = parsed.meta;
+  meta.verifiedAt = new Date().toISOString();
+  writeUtf8NoBom(filePath, serializeMemoryMarkdown(meta, nextBody));
+  return { ok: true, topic, relPath: `.awp/memory/${topic}.md`, meta };
+}
+
+export function confirmMemory(targetRoot, opts = {}) {
   const topic = toValidSkillName(String(opts.topic || "").trim());
   const filePath = path.join(path.resolve(targetRoot), ".awp", "memory", `${topic}.md`);
   if (!fs.existsSync(filePath)) {
@@ -380,7 +532,7 @@ function cmdConfirm(targetRoot, opts) {
   return { ok: true, topic, status: "active", anchors: meta.anchors, verifiedAt: meta.verifiedAt };
 }
 
-function cmdRetire(targetRoot, opts) {
+export function retireMemory(targetRoot, opts = {}) {
   const topic = toValidSkillName(String(opts.topic || "").trim());
   const fileName = `${topic}.md`;
   const filePath = path.join(path.resolve(targetRoot), ".awp", "memory", fileName);
@@ -391,8 +543,9 @@ function cmdRetire(targetRoot, opts) {
   const meta = parsed.meta;
   meta.status = "retired";
   meta.retiredReason = opts.reason ? String(opts.reason).trim() : "已过期";
-  if (opts["replaced-by"]) {
-    meta.replacedBy = toValidSkillName(String(opts["replaced-by"]).trim());
+  const replacedBy = opts["replaced-by"] || opts.replacedBy;
+  if (replacedBy) {
+    meta.replacedBy = toValidSkillName(String(replacedBy).trim());
   }
   let body = parsed.body.trimEnd();
   if (!body.includes("[已过期]")) {
@@ -405,15 +558,137 @@ function cmdRetire(targetRoot, opts) {
   return { ok: true, topic, status: "retired", retiredReason: meta.retiredReason };
 }
 
+export function consolidateMemories(targetRoot, { apply = false } = {}) {
+  const absRoot = path.resolve(targetRoot);
+  const memDir = path.join(absRoot, ".awp", "memory");
+  const indexPath = path.join(memDir, "INDEX.md");
+  const audit = auditMemories(absRoot, { update: apply });
+  const entries = listMemoryFiles(absRoot);
+  const entryMap = new Map(entries.map((e) => [e.fileName, e]));
+
+  const indexRaw = fs.existsSync(indexPath) ? readFileBufferChecked(indexPath).text : "# 长期记忆索引\n\n暂无\n";
+  const rawLines = indexRaw.replace(/\r\n/g, "\n").split("\n");
+  const seenTargets = new Set();
+  const duplicateLines = [];
+  const brokenIndexLinks = [];
+  const indexedFiles = new Set();
+  const cleanedLines = [];
+
+  for (const line of rawLines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (cleanedLines.length > 0 && cleanedLines[cleanedLines.length - 1] !== "") {
+        cleanedLines.push("");
+      }
+      continue;
+    }
+    const linkMatch = /\[[^\]]+\]\(([^)]+)\)/.exec(trimmed);
+    if (linkMatch) {
+      const target = linkMatch[1].trim();
+      if (seenTargets.has(target)) {
+        duplicateLines.push(trimmed);
+        continue;
+      }
+      seenTargets.add(target);
+      indexedFiles.add(target);
+      if (!target.includes("/") && target.toLowerCase().endsWith(".md") && !entryMap.has(target)) {
+        brokenIndexLinks.push(target);
+      }
+      const matchedEntry = entryMap.get(target);
+      if (matchedEntry) {
+        const meta = parseMemoryMarkdown(readFileBufferChecked(matchedEntry.filePath).text).meta;
+        if (meta.status === "retired" && !trimmed.includes("已过期")) {
+          cleanedLines.push(`${trimmed}（已过期）`);
+          continue;
+        }
+      }
+    }
+    cleanedLines.push(line);
+  }
+
+  const unindexedActive = [];
+  for (const entry of entries) {
+    const meta = parseMemoryMarkdown(readFileBufferChecked(entry.filePath).text).meta;
+    if (!indexedFiles.has(entry.fileName) && meta.status !== "retired") {
+      unindexedActive.push({ fileName: entry.fileName, title: meta.title || entry.topic, triggers: meta.triggers || [] });
+      if (apply) {
+        const whenText = meta.triggers.length > 0 ? `涉及 ${meta.triggers.join(", ")} 时读取` : "命中主题或锚点时读取";
+        cleanedLines.push(`- [${meta.title || entry.topic}](${entry.fileName}) · ${whenText}。`);
+      }
+    }
+  }
+
+  // Scan dead-ends (active + archive) to suggest long-term pitfall memory candidates
+  const deadEndSources = [path.join(absRoot, ".awp", "dead-ends.jsonl")];
+  const archiveDir = path.join(absRoot, ".awp", "archive");
+  if (fs.existsSync(archiveDir) && fs.lstatSync(archiveDir).isDirectory()) {
+    for (const d of fs.readdirSync(archiveDir, { withFileTypes: true })) {
+      if (d.isDirectory()) {
+        const p = path.join(archiveDir, d.name, "dead-ends.jsonl");
+        if (fs.existsSync(p)) deadEndSources.push(p);
+      }
+    }
+  }
+  const approachCounts = new Map();
+  for (const src of deadEndSources) {
+    if (!fs.existsSync(src)) continue;
+    for (const row of readJsonl(src)) {
+      const key = String(row.approach || "").trim();
+      if (!key) continue;
+      const cur = approachCounts.get(key) || { approach: key, reason: row.reason, avoidRule: row.avoidRule, files: row.files || [], count: 0, global: false };
+      cur.count += 1;
+      if (row.taskId === "global") cur.global = true;
+      approachCounts.set(key, cur);
+    }
+  }
+  const promotionCandidates = [...approachCounts.values()].filter((c) => c.count >= 2 || c.global);
+
+  let applied = false;
+  if (apply && fs.existsSync(memDir)) {
+    const finalLines = cleanedLines.filter((l, idx, arr) => {
+      if (l.trim() === "暂无" && arr.some((x) => /\[[^\]]+\]\([^)]+\)/.test(x))) return false;
+      return true;
+    });
+    const nextIndex = `${finalLines.join("\n").replace(/\n+$/, "")}\n`;
+    writeUtf8NoBom(indexPath, nextIndex);
+    if (fs.existsSync(path.join(absRoot, ".awp"))) {
+      appendJournal(absRoot, {
+        type: "memory.consolidated",
+        suspectCount: audit.suspect.length,
+        dedupedIndexLines: duplicateLines.length,
+        addedIndexEntries: unindexedActive.length,
+      });
+    }
+    applied = true;
+  }
+
+  const indexLineCount = rawLines.length;
+  return {
+    ok: true,
+    applied,
+    totalMemories: audit.total,
+    suspect: audit.suspect,
+    duplicateIndexLines: duplicateLines,
+    brokenIndexLinks,
+    unindexedActive,
+    indexLineCount,
+    indexOverBudget: indexLineCount > 200,
+    promotionCandidates,
+  };
+}
+
 function printHelp() {
   console.log(`AWP 代码锚定记忆与代谢 (awp memory)
 
 用法:
-  awp memory save    --topic SLUG --title TEXT --content TEXT [--when TEXT] [--anchors a,b] [--triggers g1,g2]
-  awp memory audit   [--update] [--target DIR] [--json]
-  awp memory confirm --topic SLUG [--target DIR] [--json]
-  awp memory retire  --topic SLUG [--reason TEXT] [--replaced-by SLUG] [--target DIR] [--json]
-  awp memory recall  [--files a,b] [--query TEXT] [--target DIR] [--json]`);
+  awp memory save        --topic SLUG --title TEXT --content TEXT [--type decision|feedback|pitfall|reference|user] [--anchor-mode smart|strict] [--when TEXT] [--anchors a,b] [--triggers g1,g2]
+  awp memory append      --topic SLUG --content TEXT [--anchors a,b] [--triggers g1,g2] [--target DIR] [--json]
+  awp memory patch       --topic SLUG --old TEXT --new TEXT [--target DIR] [--json]
+  awp memory audit       [--update] [--target DIR] [--json]
+  awp memory confirm     --topic SLUG [--anchors a,b] [--target DIR] [--json]
+  awp memory retire      --topic SLUG [--reason TEXT] [--replaced-by SLUG] [--target DIR] [--json]
+  awp memory recall      [--files a,b] [--query TEXT] [--budget N] [--limit N] [--target DIR] [--json]
+  awp memory consolidate [--apply] [--target DIR] [--json]`);
 }
 
 function main() {
@@ -428,7 +703,11 @@ function main() {
     "target",
     "topic",
     "title",
+    "type",
+    "anchor-mode",
     "content",
+    "old",
+    "new",
     "when",
     "anchors",
     "triggers",
@@ -436,15 +715,29 @@ function main() {
     "replaced-by",
     "files",
     "query",
+    "budget",
+    "limit",
   ]);
   const { opts } = parseArgs(args.slice(1), valueFlags);
   const targetRoot = path.resolve(opts.target || process.cwd());
 
   try {
     if (sub === "save") {
-      const res = cmdSave(targetRoot, opts);
+      const res = saveMemory(targetRoot, opts);
       if (opts.json) console.log(JSON.stringify(res, null, 2));
-      else console.log(`已写入代码锚定记忆: ${res.relPath} (anchors=${res.meta.anchors.length}, triggers=${res.meta.triggers.length})`);
+      else console.log(`已写入代码锚定记忆: ${res.relPath} (type=${res.meta.type}, anchors=${res.meta.anchors.length}, triggers=${res.meta.triggers.length})`);
+      return;
+    }
+    if (sub === "append") {
+      const res = appendMemory(targetRoot, opts);
+      if (opts.json) console.log(JSON.stringify(res, null, 2));
+      else console.log(`已追加记忆正文: ${res.relPath}`);
+      return;
+    }
+    if (sub === "patch") {
+      const res = patchMemory(targetRoot, opts);
+      if (opts.json) console.log(JSON.stringify(res, null, 2));
+      else console.log(`已局部更新记忆: ${res.relPath}`);
       return;
     }
     if (sub === "audit") {
@@ -460,27 +753,57 @@ function main() {
       return;
     }
     if (sub === "confirm") {
-      const res = cmdConfirm(targetRoot, opts);
+      const res = confirmMemory(targetRoot, opts);
       if (opts.json) console.log(JSON.stringify(res, null, 2));
       else console.log(`已复核并刷新记忆锚点: ${res.topic} -> active`);
       return;
     }
     if (sub === "retire") {
-      const res = cmdRetire(targetRoot, opts);
+      const res = retireMemory(targetRoot, opts);
       if (opts.json) console.log(JSON.stringify(res, null, 2));
       else console.log(`已淘汰过期记忆（保留防断链）: ${res.topic} (${res.retiredReason})`);
       return;
     }
     if (sub === "recall") {
       const files = opts.files ? splitCsv(opts.files) : getChangedCodeFiles(targetRoot);
-      const matched = recallMemories(targetRoot, { files, query: opts.query || "" });
+      const recallRes = recallMemoriesWithBudget(targetRoot, {
+        files,
+        query: opts.query || "",
+        maxChars: opts.budget ? Number(opts.budget) : 4000,
+        maxItems: opts.limit ? Number(opts.limit) : 5,
+      });
+      const matched = recallRes.matched;
       if (opts.json) {
-        console.log(JSON.stringify({ ok: true, files, count: matched.length, matched }, null, 2));
+        console.log(
+          JSON.stringify(
+            {
+              ok: true,
+              files,
+              count: matched.length,
+              totalCandidates: recallRes.totalCandidates,
+              usedChars: recallRes.usedChars,
+              budgetChars: recallRes.budgetChars,
+              truncated: recallRes.truncated,
+              matched,
+            },
+            null,
+            2,
+          ),
+        );
       } else {
-        console.log(`按路径/关键词精准召回记忆 (命中 ${matched.length} 条):`);
+        console.log(`按路径/关键词精准召回记忆 (命中 ${matched.length}/${recallRes.totalCandidates} 条, budget=${recallRes.usedChars}/${recallRes.budgetChars}):`);
         for (const m of matched) {
-          console.log(`- [${m.status}] ${m.relPath} (${m.matchedBy.join(", ")})`);
+          console.log(`- [${m.status}] ${m.relPath} (score=${m.score}, ${m.matchedBy.join(", ")})`);
         }
+      }
+      return;
+    }
+    if (sub === "consolidate") {
+      const res = consolidateMemories(targetRoot, { apply: Boolean(opts.apply) });
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(`记忆整理报告 (applied=${res.applied}): 共 ${res.totalMemories} 条, suspect=${res.suspect.length}, 重复索引=${res.duplicateIndexLines.length}, 漏索引=${res.unindexedActive.length}, 待升华死胡同=${res.promotionCandidates.length}`);
       }
       return;
     }

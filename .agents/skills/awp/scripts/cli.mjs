@@ -16,7 +16,7 @@ import {
 import { SKILL_ROOT, detectClientTargets } from "./install.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_VERSION = "1.0.0";
+const CLI_VERSION = "1.1.0";
 
 function printHelp() {
   console.log(`AWP CLI v${CLI_VERSION} (零依赖跨平台入口)
@@ -29,10 +29,10 @@ function printHelp() {
   adapt      一键投影多客户端薄指针 (CLAUDE.md / .cursor/rules/awp.mdc / copilot-instructions.md)
   mcp        启动单文件零依赖 MCP Server 或生成配置 ([serve | config])
   hooks      安装或运行客户端生命周期 Hooks (install | status | uninstall | run)
-  task       抗强杀事件内核 (start | plan | step | complete | status | render)
+  task       抗强杀事件内核 (start | plan | step | complete | sync | status | render)
   deadend    负向记忆 / 已否决路径账本 (add | list)
   verify     零信任真实命令证据签发与熔断解卡 (run | lock | resolve)
-  memory     代码锚定记忆自动代谢与精准召回 (save | audit | confirm | retire | recall)
+  memory     代码锚定记忆自动代谢与精准召回 (save | append | patch | audit | confirm | retire | recall | consolidate)
   profile    用户级个人大脑偏好与全局红线 (~/.awp/profile.json)
   radar      本机跨项目活跃任务雷达 (~/.awp/registry.json)
   checkpoint 隐形 Git 时间胶囊 (create | list | restore | prune)

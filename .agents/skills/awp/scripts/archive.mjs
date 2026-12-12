@@ -8,6 +8,7 @@ import {
   parseArgs,
   parseTaskAndHandoff,
   readFileBufferChecked,
+  readJsonl,
   scanMarkdownLinks,
   writeFileExclusive,
   writeUtf8NoBom,
@@ -119,6 +120,19 @@ function main() {
     const activeState = path.join(awpDir, "state.json");
     if (fs.existsSync(activeState)) {
       fs.unlinkSync(activeState);
+    }
+    const journalPath = path.join(awpDir, "journal.jsonl");
+    if (fs.existsSync(journalPath)) {
+      fs.unlinkSync(journalPath);
+    }
+    const deadEndsPath = path.join(awpDir, "dead-ends.jsonl");
+    if (fs.existsSync(deadEndsPath)) {
+      const globalRows = readJsonl(deadEndsPath).filter((row) => row.taskId === "global");
+      if (globalRows.length === 0) {
+        fs.unlinkSync(deadEndsPath);
+      } else {
+        writeUtf8NoBom(deadEndsPath, `${globalRows.map((r) => JSON.stringify(r)).join("\n")}\n`);
+      }
     }
     resetDone = true;
   }

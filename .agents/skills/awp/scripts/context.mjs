@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   getChangedCodeFiles,
   lstatSafe,
@@ -9,9 +10,12 @@ import {
   parseTaskAndHandoff,
   readFileBufferChecked,
 } from "./_shared.mjs";
-import { auditMemories, recallMemories } from "./memory.mjs";
+import { auditMemories, recallMemoriesWithBudget } from "./memory.mjs";
 import { inspectWorkspaceSummary, readUserProfile } from "./profile.mjs";
 import { computeEffectiveVerifications, loadDeadEnds, loadState } from "./state.mjs";
+
+const INDEX_MAX_LINES = 200;
+const DEFAULT_MEMORY_BUDGET = 4000;
 
 function readOptionalText(filePath) {
   const stat = lstatSafe(filePath);
@@ -76,62 +80,78 @@ function inspectGitWorktree(targetRoot) {
   };
 }
 
-function main() {
-  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "home"]));
-  const targetRoot = path.resolve(opts.target || process.cwd());
+function capIndexLines(indexText, maxLines = INDEX_MAX_LINES) {
+  const normalized = String(indexText || "").replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  if (lines.length <= maxLines) {
+    return { text: indexText, totalLines: lines.length, truncated: false };
+  }
+  const head = lines.slice(0, maxLines).join("\n").trimEnd();
+  return {
+    text: `${head}\n<!-- INDEX truncated: showing first ${maxLines}/${lines.length} lines -->\n`,
+    totalLines: lines.length,
+    truncated: true,
+  };
+}
 
-  const wsPath = path.join(targetRoot, ".awp", "workspace.json");
+export function buildContextData(targetRoot, opts = {}) {
+  const absTarget = path.resolve(targetRoot);
+  const wsPath = path.join(absTarget, ".awp", "workspace.json");
   const wsStat = lstatSafe(wsPath);
   if (!wsStat || wsStat.isSymbolicLink() || !wsStat.isFile()) {
-    console.error(`ERROR: 未找到合法的 .awp/workspace.json: ${wsPath}`);
-    process.exit(1);
+    throw new Error(`未找到合法的 .awp/workspace.json: ${wsPath}`);
   }
 
   let workspace;
   try {
     workspace = JSON.parse(readFileBufferChecked(wsPath).text);
   } catch (err) {
-    console.error(`ERROR: .awp/workspace.json 解析失败: ${err.message}`);
-    process.exit(1);
+    throw new Error(`.awp/workspace.json 解析失败: ${err.message}`);
   }
 
   const autopilotEnabled = workspace.autopilot !== false;
-  const taskFile = readOptionalText(path.join(targetRoot, ".awp", "TASK.md"));
-  const handoffFile = readOptionalText(path.join(targetRoot, ".awp", "HANDOFF.md"));
-  const indexFile = readOptionalText(path.join(targetRoot, ".awp", "memory", "INDEX.md"));
+  const taskFile = readOptionalText(path.join(absTarget, ".awp", "TASK.md"));
+  const handoffFile = readOptionalText(path.join(absTarget, ".awp", "HANDOFF.md"));
+  const indexFile = readOptionalText(path.join(absTarget, ".awp", "memory", "INDEX.md"));
+  const cappedIndex = capIndexLines(indexFile.text, INDEX_MAX_LINES);
 
   const parsedIds = parseTaskAndHandoff(taskFile.text, handoffFile.text);
-  const memoryBodyFilesCount = countMemoryBodyFiles(path.join(targetRoot, ".awp", "memory"));
-  const git = inspectGitWorktree(targetRoot);
+  const memoryBodyFilesCount = countMemoryBodyFiles(path.join(absTarget, ".awp", "memory"));
+  const git = inspectGitWorktree(absTarget);
 
   let stateObj = null;
   try {
-    stateObj = loadState(targetRoot);
+    stateObj = loadState(absTarget);
   } catch {
     stateObj = null;
   }
   const activeTaskId = stateObj?.taskId || (parsedIds.taskId && parsedIds.taskId !== "无" ? parsedIds.taskId : null);
   let deadEnds = [];
   try {
-    deadEnds = loadDeadEnds(targetRoot, { taskId: activeTaskId });
+    deadEnds = loadDeadEnds(absTarget, { taskId: activeTaskId });
   } catch {
     deadEnds = [];
   }
-  const effectiveVer = stateObj ? computeEffectiveVerifications(targetRoot, stateObj) : null;
+  const effectiveVer = stateObj ? computeEffectiveVerifications(absTarget, stateObj) : null;
   const staleVerifications = effectiveVer ? effectiveVer.stale : [];
   const escalation = stateObj?.escalation?.required ? stateObj.escalation : null;
 
   let suspectMemories = [];
   let recalledMemories = [];
+  let recalledTruncated = false;
+  const memoryBudget = opts.memoryBudget ? Number(opts.memoryBudget) : DEFAULT_MEMORY_BUDGET;
   try {
-    suspectMemories = auditMemories(targetRoot, { update: false }).suspect;
-    const changedCode = getChangedCodeFiles(targetRoot);
+    suspectMemories = auditMemories(absTarget, { update: false }).suspect;
+    const changedCode = getChangedCodeFiles(absTarget);
     if (changedCode.length > 0) {
-      recalledMemories = recallMemories(targetRoot, { files: changedCode });
+      const rec = recallMemoriesWithBudget(absTarget, { files: changedCode, maxChars: memoryBudget });
+      recalledMemories = rec.matched;
+      recalledTruncated = rec.truncated;
     }
   } catch {
     suspectMemories = [];
     recalledMemories = [];
+    recalledTruncated = false;
   }
 
   let userProfile = null;
@@ -142,10 +162,10 @@ function main() {
   }
 
   const linkedWorkspaces = [];
-  if (opts["with-links"] && Array.isArray(workspace.links)) {
+  if ((opts["with-links"] || opts.withLinks) && Array.isArray(workspace.links)) {
     for (const lk of workspace.links) {
       if (!lk || !lk.path) continue;
-      const absLink = path.resolve(targetRoot, lk.path);
+      const absLink = path.resolve(absTarget, lk.path);
       linkedWorkspaces.push({
         id: lk.id,
         role: lk.role || null,
@@ -166,9 +186,34 @@ function main() {
       }
     : null;
 
-  const payload = {
+  const sections = {
+    static: {
+      projectId: workspace.projectId || null,
+      protocolVersion: workspace.protocolVersion || null,
+      autopilot: autopilotEnabled,
+      localState: workspace.localState || "tracked",
+      userProfile,
+      memoryIndex: cappedIndex.text,
+    },
+    dynamic: {
+      taskId: parsedIds.taskId,
+      taskState: parsedIds.taskState,
+      handoffId: parsedIds.handoffId,
+      task: taskFile.text,
+      handoff: handoffFile.text,
+      escalation,
+      deadEnds,
+      staleVerifications,
+      suspectMemories,
+      recalledMemories,
+      git,
+      linkedWorkspaces,
+    },
+  };
+
+  return {
     ok: true,
-    target: targetRoot,
+    target: absTarget,
     projectId: workspace.projectId || null,
     protocolVersion: workspace.protocolVersion || null,
     localState: workspace.localState || "tracked",
@@ -179,11 +224,14 @@ function main() {
     handoffId: parsedIds.handoffId,
     task: taskFile.text,
     handoff: handoffFile.text,
-    memoryIndex: indexFile.text,
+    memoryIndex: cappedIndex.text,
+    memoryIndexLines: cappedIndex.totalLines,
+    memoryIndexTruncated: cappedIndex.truncated,
     memoryBodyFilesCount,
     memoryBodiesLoaded: false,
     suspectMemories,
     recalledMemories,
+    recalledTruncated,
     deadEnds,
     escalation,
     staleVerifications,
@@ -191,74 +239,126 @@ function main() {
     userProfile,
     linkedWorkspaces,
     git,
+    sections,
   };
+}
+
+function formatContextText(payload, { cacheFriendly = false } = {}) {
+  const lines = [];
+  if (cacheFriendly) {
+    lines.push("=== [STATIC PREFIX · Prompt Cache Friendly] ===");
+    lines.push(
+      `AWP Project: ${payload.projectId || "未知"} (protocol=${payload.protocolVersion}, autopilot=${payload.autopilot ? "on" : "off"}, localState=${payload.localState})`,
+    );
+    if (payload.userProfile && (payload.userProfile.preferences.length > 0 || payload.userProfile.redlines.length > 0)) {
+      lines.push(`个人大脑偏好 (${payload.userProfile.language}):`);
+      if (payload.userProfile.preferences.length > 0) lines.push(`- 偏好: ${payload.userProfile.preferences.join("；")}`);
+      if (payload.userProfile.redlines.length > 0) lines.push(`- 红线: ${payload.userProfile.redlines.join("；")}`);
+    }
+    lines.push("\n--- .awp/memory/INDEX.md ---");
+    lines.push(payload.memoryIndex.trimEnd() || "(缺失)");
+    lines.push("\n=== [DYNAMIC SUFFIX · Session State] ===");
+  } else {
+    lines.push(`AWP Context (${payload.projectId || "未知"})`);
+  }
+
+  if (payload.escalation) {
+    lines.push(
+      `[ESCALATION 熔断挂起 · 需高阶智能体介入] reason=${payload.escalation.reason}, step=${payload.escalation.stepId || "无"} -> 排查后运行 awp verify resolve`,
+    );
+  }
+  if (payload.deadEnds.length > 0) {
+    lines.push(`[DEAD-ENDS 已否决路径 · 禁止重踩] (共 ${payload.deadEnds.length} 条):`);
+    for (const de of payload.deadEnds) {
+      lines.push(`  * [${de.id}] 方案="${de.approach}" => 失败原因: ${de.reason} | ${de.avoidRule}`);
+    }
+  }
+  if (payload.staleVerifications.length > 0) {
+    lines.push(`[STALE 证据已失效 · 代码已变更需重验] (${payload.staleVerifications.length} 条):`);
+    for (const sv of payload.staleVerifications) {
+      lines.push(`  * ${sv.stepId || "任务"}: \`${sv.cmd}\` (原 tree=${String(sv.treeHash || "").slice(0, 8)} 已过期)`);
+    }
+  }
+  if (payload.suspectMemories.length > 0) {
+    lines.push(`[MEMORY-SUSPECT 记忆疑似过期 · 锚定代码已变更] (${payload.suspectMemories.length} 条):`);
+    for (const sm of payload.suspectMemories) {
+      lines.push(`  * ${sm.relPath}: ${sm.issues.map((i) => `${i.anchor}(${i.reason})`).join(", ")}`);
+    }
+  }
+
+  lines.push(
+    `- autopilot: ${payload.autopilot ? "on" : "off"}${payload.autopilotExplicit ? "" : " (default)"}, task: ${payload.taskId || "未知"} (${payload.taskState || "未知"}), handoff: ${payload.handoffId || "未知"}`,
+  );
+  lines.push(
+    `- memoryBodiesLoaded: false (共 ${payload.memoryBodyFilesCount} 个记忆正文文件未展开，仅读取 INDEX.md${payload.memoryIndexTruncated ? ` [已截断至前 ${INDEX_MAX_LINES}/${payload.memoryIndexLines} 行]` : ""}；按需单点读取)`,
+  );
+  if (payload.git.available) {
+    const gitSummary = payload.git.dirty
+      ? `dirty (${payload.git.totalChanged} 项变更: ${payload.git.changedFiles.slice(0, 8).join("; ")}${payload.git.totalChanged > 8 ? " ..." : ""})`
+      : "clean";
+    lines.push(`- git (${payload.git.branch || "HEAD"}): ${gitSummary}`);
+  } else {
+    lines.push("- git: unavailable");
+  }
+  lines.push("\n--- .awp/TASK.md ---");
+  lines.push(payload.task.trimEnd() || "(缺失)");
+  lines.push("\n--- .awp/HANDOFF.md ---");
+  lines.push(payload.handoff.trimEnd() || "(缺失)");
+  if (!cacheFriendly) {
+    lines.push("\n--- .awp/memory/INDEX.md ---");
+    lines.push(payload.memoryIndex.trimEnd() || "(缺失)");
+  }
+  if (payload.recalledMemories.length > 0) {
+    lines.push(`\n--- 按变更路径精准召回记忆 (${payload.recalledMemories.length}${payload.recalledTruncated ? ", 已按预算截断" : ""}) ---`);
+    for (const rm of payload.recalledMemories) {
+      lines.push(`* ${rm.relPath} [${rm.matchedBy.join(", ")}]:\n${rm.body}`);
+    }
+  }
+  if (!cacheFriendly && payload.userProfile && (payload.userProfile.preferences.length > 0 || payload.userProfile.redlines.length > 0)) {
+    lines.push(`\n--- 个人大脑偏好 (${payload.userProfile.language}) ---`);
+    if (payload.userProfile.preferences.length > 0) lines.push(`- 偏好: ${payload.userProfile.preferences.join("；")}`);
+    if (payload.userProfile.redlines.length > 0) lines.push(`- 红线: ${payload.userProfile.redlines.join("；")}`);
+  }
+  if (payload.linkedWorkspaces.length > 0) {
+    lines.push(`\n--- 关联仓库摘要 (${payload.linkedWorkspaces.length}) ---`);
+    for (const lw of payload.linkedWorkspaces) {
+      lines.push(`- [${lw.id}${lw.role ? `:${lw.role}` : ""}] ${lw.exists ? `${lw.taskId} (${lw.taskState})` : "MISSING"} -> ${lw.path}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function main() {
+  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "home", "memory-budget"]));
+  const targetRoot = path.resolve(opts.target || process.cwd());
+
+  let payload;
+  try {
+    payload = buildContextData(targetRoot, {
+      home: opts.home || null,
+      withLinks: Boolean(opts["with-links"]),
+      memoryBudget: opts["memory-budget"] ? Number(opts["memory-budget"]) : DEFAULT_MEMORY_BUDGET,
+    });
+  } catch (err) {
+    if (opts.json) {
+      console.log(JSON.stringify({ ok: false, error: err.message }, null, 2));
+    } else {
+      console.error(`ERROR: ${err.message}`);
+    }
+    process.exit(1);
+  }
 
   if (opts.json) {
     console.log(JSON.stringify(payload, null, 2));
     return;
   }
 
-  console.log(`AWP Context (${payload.projectId || "未知"})`);
-  if (escalation) {
-    console.log(
-      `[ESCALATION 熔断挂起 · 需高阶智能体介入] reason=${escalation.reason}, step=${escalation.stepId || "无"} -> 排查后运行 awp verify resolve`,
-    );
-  }
-  if (deadEnds.length > 0) {
-    console.log(`[DEAD-ENDS 已否决路径 · 禁止重踩] (共 ${deadEnds.length} 条):`);
-    for (const de of deadEnds) {
-      console.log(`  * [${de.id}] 方案="${de.approach}" => 失败原因: ${de.reason} | ${de.avoidRule}`);
-    }
-  }
-  if (staleVerifications.length > 0) {
-    console.log(`[STALE 证据已失效 · 代码已变更需重验] (${staleVerifications.length} 条):`);
-    for (const sv of staleVerifications) {
-      console.log(`  * ${sv.stepId || "任务"}: \`${sv.cmd}\` (原 tree=${String(sv.treeHash || "").slice(0, 8)} 已过期)`);
-    }
-  }
-  if (suspectMemories.length > 0) {
-    console.log(`[MEMORY-SUSPECT 记忆疑似过期 · 锚定代码已变更] (${suspectMemories.length} 条):`);
-    for (const sm of suspectMemories) {
-      console.log(`  * ${sm.relPath}: ${sm.issues.map((i) => `${i.anchor}(${i.reason})`).join(", ")}`);
-    }
-  }
-  console.log(
-    `- autopilot: ${autopilotEnabled ? "on" : "off"}${payload.autopilotExplicit ? "" : " (default)"}, task: ${payload.taskId || "未知"} (${payload.taskState || "未知"}), handoff: ${payload.handoffId || "未知"}`,
-  );
-  console.log(
-    `- memoryBodiesLoaded: false (共 ${memoryBodyFilesCount} 个记忆正文文件未展开，仅读取 INDEX.md；按需单点读取)`,
-  );
-  if (git.available) {
-    const gitSummary = git.dirty
-      ? `dirty (${git.totalChanged} 项变更: ${git.changedFiles.slice(0, 8).join("; ")}${git.totalChanged > 8 ? " ..." : ""})`
-      : "clean";
-    console.log(`- git (${git.branch || "HEAD"}): ${gitSummary}`);
-  } else {
-    console.log("- git: unavailable");
-  }
-  console.log("\n--- .awp/TASK.md ---");
-  console.log(taskFile.text.trimEnd() || "(缺失)");
-  console.log("\n--- .awp/HANDOFF.md ---");
-  console.log(handoffFile.text.trimEnd() || "(缺失)");
-  console.log("\n--- .awp/memory/INDEX.md ---");
-  console.log(indexFile.text.trimEnd() || "(缺失)");
-  if (recalledMemories.length > 0) {
-    console.log(`\n--- 按变更路径精准召回记忆 (${recalledMemories.length}) ---`);
-    for (const rm of recalledMemories) {
-      console.log(`* ${rm.relPath} [${rm.matchedBy.join(", ")}]:\n${rm.body}`);
-    }
-  }
-  if (userProfile && (userProfile.preferences.length > 0 || userProfile.redlines.length > 0)) {
-    console.log(`\n--- 个人大脑偏好 (${userProfile.language}) ---`);
-    if (userProfile.preferences.length > 0) console.log(`- 偏好: ${userProfile.preferences.join("；")}`);
-    if (userProfile.redlines.length > 0) console.log(`- 红线: ${userProfile.redlines.join("；")}`);
-  }
-  if (linkedWorkspaces.length > 0) {
-    console.log(`\n--- 关联仓库摘要 (${linkedWorkspaces.length}) ---`);
-    for (const lw of linkedWorkspaces) {
-      console.log(`- [${lw.id}${lw.role ? `:${lw.role}` : ""}] ${lw.exists ? `${lw.taskId} (${lw.taskState})` : "MISSING"} -> ${lw.path}`);
-    }
-  }
+  console.log(formatContextText(payload, { cacheFriendly: Boolean(opts["cache-friendly"]) }));
 }
 
-main();
+const isEntry =
+  process.argv[1] &&
+  fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url));
+if (isEntry) {
+  main();
+}

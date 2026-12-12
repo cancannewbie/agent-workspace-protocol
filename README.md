@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/cancannewbie/agent-workspace-protocol)](https://github.com/cancannewbie/agent-workspace-protocol/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**AWP v1.0.0** 是一套 **零外部依赖** 的跨智能体协作协议与本地运行时：把“靠提示词祈祷模型遵守”升级为 **「确定性内核 + 多客户端适配投影 + 单文件 MCP 硬工具 + 生命周期 Hooks 自动兜底」**，同时保留纯文本文件底座向后兼容，让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor / GitHub Copilot** 在同一项目内真正做到 **自动适配、全面接入、切换无感**。
+**AWP v1.1.0** 是一套 **零外部依赖** 的跨智能体协作协议与本地运行时：把“靠提示词祈祷模型遵守”升级为 **「确定性防篡改内核 + 多客户端适配投影 + 单文件 MCP（Tools / Resources / Prompts）+ 四阶段生命周期 Hooks 事前拦截与自动兜底」**，同时保留纯文本文件底座（`protocolVersion: "0.1.0"`）向后兼容，让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor / GitHub Copilot** 在同一项目内真正做到 **自动适配、全面接入、切换无感**。
 
 ---
 
@@ -29,32 +29,31 @@
   3. 将完整零依赖工具链与 MCP Server 落盘到项目内 `.agents/skills/awp/`；
   4. 为已检测到的 `.claude/` / `.cursor/` 幂等挂载 `SessionStart` / `Stop` 生命周期 Hooks；
   5. 无损写入项目级 MCP 配置（`.codex/config.toml`、`.mcp.json`、`.cursor/mcp.json`）——**以后无论关机重启多少次，重新进入项目开对话时客户端会自动拉起 `awp-mcp`**。
-- **未安装 Node.js（或版本 < 18）**：自动输出 **Node.js 官方 LTS 版本（`https://nodejs.org/`）** 安装指引，同时以零依赖纯脚本完成基础工作区初始化（装好官方 LTS 后重跑同一条命令即自动无损升级补齐全部 `v1.0.0` 能力）。
+- **未安装 Node.js（或版本 < 18）**：自动输出 **Node.js 官方 LTS 版本（`https://nodejs.org/`）** 安装指引，同时以零依赖纯脚本完成基础工作区初始化（装好官方 LTS 后重跑同一条命令即自动无损升级补齐全部 `v1.1.0` 能力）。
 
 > 已有 Node.js >= 18 时也可用 `npx --yes github:cancannewbie/agent-workspace-protocol init --copy-skill --auto-hooks --auto-mcp`；想暂停自动托管直接把 `.awp/workspace.json` 的 `"autopilot"` 设为 `false` 或运行 `awp autopilot off`。
 
 ---
 
-## 六大核心能力与真实应用场景（v1.0.0）
+## 六大核心能力与真实应用场景（v1.1.0）
 
 ### 1. 一条命令全套启动 & 无感自动托管（Autopilot）
 - **写前拆清单与阶段落盘（抗中途中断）**：接到自然语言需求时，智能体在改动业务代码前先拆成可勾选执行清单（`- [ ]`）落盘 `TASK.md` 与初始 `HANDOFF.md`，每完成一项立即勾选 `- [x]` 并刷新检查点；纯问答与只读查看保持零写入。
 - **切换主动询问接力**：开启新对话或切换智能体时先最小冷启动读取 `workspace.json`、`TASK.md`、`HANDOFF.md` 与 `memory/INDEX.md`（不展开全量记忆正文），若存在未完成任务且开场宽泛则先简报并主动询问是否续接。
 - **已有记录无损升级**：重跑初始化自动进入 `upgrade` 模式，完整保留全部业务记录，仅原地升级 `AGENTS.md` 中的 Autopilot 规则区块与项目内 `.agents/skills/awp/`。
 
-### 2. 单文件零依赖 MCP Server & 生命周期 Hooks（硬接管兜底）
-- **7 个确定性 MCP 原语（`awp mcp serve`）**：通过 stdio JSON-RPC 2.0 暴露 `awp_resume`、`awp_checkpoint`、`awp_verify`、`awp_deadend_record`、`awp_memory_manage`、`awp_skill_install`（强制默认落盘项目 `.agents/skills/<name>/`）与 `awp_skill_load`，不依赖模型自觉背规则。
-- **重启自动拉起与崩溃自动兜底（`awp hooks`）**：`SessionStart` 注入最小现场；`Stop` / `PostTool` 在会话退出或异常中断时自动向 `.awp/journal.jsonl` 追加变更指纹、创建隐形 Git 快照并刷新 `HANDOFF.md`。
+### 2. 单文件零依赖 MCP Server & 四阶段生命周期 Hooks（硬接管兜底）
+- **7 Tools + 5 Resources + 3 Prompts（`awp mcp serve`）**：通过 stdio JSON-RPC 2.0 进程内直调暴露 `awp_resume`、`awp_checkpoint`、`awp_verify`、`awp_deadend_record`、`awp_memory_manage`、`awp_skill_install` 与 `awp_skill_load`，并提供 `awp://context` 等 5 个只读 Resource 与 3 个标准化 Prompt。
+- **四阶段 Hooks 自动注入与事前拦截（`awp hooks`）**：优先写入跨机通用的相对路径；`SessionStart` 注入真实精简现场与死胡同红线；`Stop` 对比 `codeTreeHash` 智能去重并防止覆盖外部手改；`PreCompact` 在压缩前抢救快照；`PreToolUse` 在改文件/执行命令前拦截白名单越界与 `safetyGates` 高危操作。
 
-### 3. 抗强杀事件内核、死胡同账本、零信任证据与异构熔断
-- **抗强杀事件日志（`awp task`）**：结构化 `.awp/state.json` + 只追加 `.awp/journal.jsonl`，确定性自动渲染 `TASK.md` 与精简 5 要素 `HANDOFF.md`，彻底消除 ID 漂移与流水账。
-- **负向记忆 / 死胡同账本（`awp deadend`）**：记录“试过但失败的方案 + 客观报错 + 禁止再试条件”到 `.awp/dead-ends.jsonl`，新智能体冷启动置顶高亮提醒，防止重踩前任深坑。
-- **零信任证据与自动 `stale`（`awp verify`）**：真实执行命令并绑定 `exitCode + stdoutHash + codeTreeHash` 签发 `attested` 证据；代码一旦被改，旧证据自动降级为 `stale（已失效）`，支持 `human-locked` 人工锁死防模型篡改。
-- **异构降维与熔断升维**：微任务支持 `tier`、`filesWhitelist` 与 `maxRetries`；修改越界文件或连续失败达阈值时自动触发 `escalation` 熔断挂起并打包现场，待高阶模型或人工解卡（`awp verify resolve`）。
+### 3. 抗强杀事件内核、死胡同账本、零信任证据与步骤级熔断
+- **抗强杀事件日志与双源防覆盖（`awp task`）**：结构化 `.awp/state.json` + 只追加 `.awp/journal.jsonl` 渲染 `TASK.md`/`HANDOFF.md`，记录 `renderedHashes` 防覆盖外部手改（`awp task sync`）；`task complete` 默认阻断 `stale` 伪完成，`archive --reset` 自动轮转日志。
+- **负向记忆 / 死胡同账本（`awp deadend`）**：记录“试过但失败的方案 + 客观报错 + 禁止再试条件”到 `.awp/dead-ends.jsonl`，冷启动置顶高亮提醒，支持 `--global` 跨任务保留。
+- **零信任证据与步骤级基线白名单（`awp verify`）**：绑定 `exitCode + stdoutHash + codeTreeHash` 签发 `attested` 证据，代码变更自动降级 `stale`；步骤进入 `in_progress` 自动锁定 `baselineHashes`，避免跨步骤未提交文件误报越界。
 
-### 4. 隐形 Git 时间胶囊 & 代码锚定记忆代谢
+### 4. 隐形 Git 时间胶囊 & Claude 级记忆代谢引擎
 - **隐形 Git 快照（`awp checkpoint`）**：使用独立临时索引与私有 `refs/awp/checkpoints/*` 保存/回滚完整工作区现场，**零污染 `git log` 与 `git stash list`**（回滚前自动保留 `pre-restore-backup`）。
-- **代码锚定记忆免疫系统（`awp memory`）**：记忆通过 frontmatter 绑定文件/符号锚点（`anchors`）与路径 glob 触发器（`triggers`），代码删改自动标 `suspect` 告警，修改业务文件时精准单点召回关联记忆，淘汰条目以 `retired` 状态保留防断链。
+- **分类记忆、预算召回与定期整理（`awp memory`）**：支持 `type` 分类（`decision/feedback/pitfall/reference/user`）与 `smart` 符号锚点防误报；支持 `append`/`patch` 增量更新、`recall --budget` 硬截断、`INDEX.md` 200 行硬上限、`--cache-friendly` 分层以及 `consolidate` 整理与死胡同升华。
 
 ### 5. 项目内技能统一管理（含 `.zip` 原生直装）
 - **默认项目内落盘**：`awp skill add <name|dir|file.zip>` 原生支持目录与 `.zip` 压缩包（内置 Zip Slip 路径穿越与符号链接安全拦截），强制安装到当前项目 `.agents/skills/<name>/`，**不因全局已有同名技能而跳过**，确保切换任意客户端立即可用。
@@ -101,7 +100,7 @@
 | 客户端 | 入口投影 | MCP 自动配置 | 生命周期 Hooks | 技能发现目录 |
 | --- | --- | --- | --- | --- |
 | **Codex** | `AGENTS.md` | `.codex/config.toml` | Skill + Autopilot + MCP | `.agents/skills/` · `$CODEX_HOME/skills` |
-| **Claude Code** | `CLAUDE.md` → `AGENTS.md` | `.mcp.json` | `.claude/settings.json`（`SessionStart`/`Stop`） | `.agents/skills/` · `$CLAUDE_CONFIG_DIR/skills` |
+| **Claude Code** | `CLAUDE.md` → `AGENTS.md` | `.mcp.json` | `.claude/settings.json`（`SessionStart`/`Stop`/`PreCompact`/`PreToolUse`） | `.agents/skills/` · `$CLAUDE_CONFIG_DIR/skills` |
 | **Cursor** | `.cursor/rules/awp.mdc` | `.cursor/mcp.json` | `.cursor/hooks.json`（`sessionStart`/`stop`） | `.agents/skills/` · `~/.cursor/skills/` |
 | **GitHub Copilot** | `.github/copilot-instructions.md` | `.mcp.json` / 兼容扩展 | `AGENTS.md` + MCP | `.agents/skills/` |
 | **Antigravity / DeepSeek Harness** | `AGENTS.md` | `awp mcp config --client generic` | MCP + Autopilot | `.agents/skills/` · `~/.agents/skills/` |
@@ -129,7 +128,7 @@
 ## 仓库自测与文档导航
 
 ```sh
-npm test            # 运行 T01~T27 全套跨平台自动化验收
+npm test            # 运行 T01~T31 全套跨平台自动化验收
 npm run awp:context # 查看当前最小冷启动上下文（不含全量记忆正文）
 npm run awp:check   # 校验当前工作区结构、Schema、ID 一致性、大小写与相对链接
 npm run awp:doctor  # 核验本机全局 Skill 副本与源包是否完全一致

@@ -1,15 +1,18 @@
-# AWP v0.1 核心规范总纲
+# AWP 核心规范总纲（底座 v0.1 / 运行时 v1.1.0）
 
-AWP（Agent Workspace Protocol）通过项目内的纯文本文件（Markdown 与 JSON）在多智能体与多机器间共享项目方向、任务、记忆、技能与交接证据。本规范由六项核心契约组成，其中 **AWP-002（项目方向）** 与 **AWP-006（交接与验证）** 为最关键的两项：前者保证智能体不偏离项目方向，后者保证切换智能体后不丢失进度且成果可复核。
+AWP（Agent Workspace Protocol）通过项目内的纯文本文件（Markdown 与 JSON）与零依赖本地运行时，在多智能体、多客户端与多机器间共享项目方向、任务、记忆、技能与交接证据。文件底座保持 `protocolVersion: "0.1.0"` 100% 向后兼容，运行时由九项核心规范（`AWP-001` ~ `AWP-009`）构成：
 
 | 编号 | 规范名称 | 核心作用 |
 | --- | --- | --- |
-| AWP-001 | Workspace Specification | 工作空间如何组织 |
+| AWP-001 | Workspace Specification | 工作空间如何组织与无损初始化/升级 |
 | AWP-002 | Project Direction（核心） | 如何确定统一执行方向 |
 | AWP-003 | Task Lifecycle | 如何创建、执行、完成任务 |
-| AWP-004 | Memory Management | 什么信息值得长期保存 |
-| AWP-005 | Skill Management | 如何发现、共享、复用技能 |
-| AWP-006 | Handoff & Verification（核心） | 如何交接任务及验证成果 |
+| AWP-004 | Memory Management | 记忆分类、冷启动预算与按需召回 |
+| AWP-005 | Skill Management | 如何发现、共享、`.zip` 直装与复用技能 |
+| AWP-006 | Handoff & Verification（核心） | 如何交接任务及独立复核成果 |
+| AWP-007 | Event Kernel & Checkpoints | 抗强杀事件日志、零信任证据、双源防覆盖与隐形快照 |
+| AWP-008 | Dead-End, Escalation & Memory Decay | 死胡同账本、步骤级基线熔断与记忆代谢整理 |
+| AWP-009 | MCP, Hooks & Federation | 单文件 MCP Server（Tools/Resources/Prompts）、生命周期钩子与跨仓联邦 |
 
 ---
 
@@ -66,6 +69,7 @@ AWP（Agent Workspace Protocol）通过项目内的纯文本文件（Markdown �
 2. **准入标准（值得长期保存）**：跨任务复用的架构决策、已验证的根因与排障结论、项目级工程约束、跨环境/跨平台限制。
 3. **禁止写入（防止污染记忆）**：一次性任务流水进度（应写 `HANDOFF.md`）、未经验证的猜测、原始对话日志、以及任何密钥/Token/敏感凭据（凭据须保存在项目既定的凭据存储中）。
 4. **过期与替代**：当旧记忆被新决策推翻或不再适用时，保留或标记其为“已过期”并链接替代条目，避免直接删除引发历史文档断链。
+5. **分类、预算与定期整理（v1.1.0）**：记忆正文支持 `type`（`decision | feedback | pitfall | reference | user`）与 `anchorMode`（`smart | strict`）；支持原子级 `append` / `patch` 增量编辑、`INDEX.md` 冷启动 200 行硬预算与 `recall` 字符预算截断，以及 `awp memory consolidate` 定期整理与死胡同升华。
 
 ---
 
@@ -101,3 +105,11 @@ AWP（Agent Workspace Protocol）通过项目内的纯文本文件（Markdown �
    - 若 `.awp/TASK.md` 与 `.awp/HANDOFF.md` 任务 ID 不一致，先排查并恢复一致性，**禁止在冲突未解决前写入任务状态或归档**；
    - 开启 `autopilot`（默认开启，除非 `workspace.json` 为 `false`）时，用户无需提及 AWP，智能体全程自动运行：新对话存在未完成任务且用户未直接下达具体指令时先简报进度并主动询问续接，纯问答/只读查看零写入，实质推进时动代码前先拆 `- [ ]` 清单落盘任务并逐项勾选刷新检查点（抗中途中断）且附 1 行轻量 `[AWP]` 状态，跨任务硬知识自动入记忆；对话提及安装、加载或管理技能时自动路由至 AWP-005 技能管理链路且安装/引入默认落盘至项目 `.agents/skills/<name>/`（禁止擅自仅装全局或跳过项目内安装）；
    - 单一任务同一时刻仅由一个写入者更新核心状态；发生并发编辑竞争时，重新读入双方版本对比保留，经核对后再合并，禁止静默覆盖。
+
+---
+
+## AWP-007 ~ AWP-009（确定性内核、记忆代谢与 MCP/Hooks 硬接管）
+
+1. **AWP-007 事件内核与防覆盖**：`.awp/state.json` + `.awp/journal.jsonl` 渲染 `TASK.md`/`HANDOFF.md` 并记录 `renderedHashes`，Hook 自动渲染检测到外部手改漂移时跳过覆盖并告警；`awp task complete` 默认阻断 `stale` 或失败验证未修复的伪完成；`awp archive --reset` 自动轮转 `journal.jsonl` 与任务局部死胡同（保留 `global` 死胡同）；`awp checkpoint` 基于私有 `refs/awp/checkpoints/*` 零污染快照。
+2. **AWP-008 死胡同、基线白名单与记忆代谢**：`.awp/dead-ends.jsonl` 冷启动置顶；步骤进入 `in_progress` 自动锁定当前工作树 `baselineHashes`，`verify` 仅按本步骤增量改动判越界；`memory` 支持 `smart` 符号锚点防误报、`append`/`patch`、`recall --budget` 与 `consolidate`。
+3. **AWP-009 MCP 与四阶段 Hooks**：[mcp.mjs](../scripts/mcp.mjs) 通过 stdio JSON-RPC 2.0 暴露 7 个工具 + 5 个 `resources` + 3 个 `prompts`；[hooks.mjs](../scripts/hooks.mjs) 优先写入项目内相对路径并支持 `SessionStart`（真实上下文注入）、`Stop`（树未变智能去重）、`PreCompact`（压缩前快照）与 `PreToolUse`（白名单/安全闸门前置拦截）。

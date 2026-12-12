@@ -17,3 +17,8 @@
 | T11 自定义技能管理 | 通过 `awp skill` 执行 `new`/`check`/`install`/`doctor`/`add`/`bundle`/`uninstall` | 校验通过、同步准确、无 Node.js 便携包实装成功且同级技能隔离 |
 | T12 本地技能目录绑定与加载 | 绑定单技能/多层分类/同名/裸目录源，测试 `load`/`wrap`/`search`/`sync`/`prune` | 多层发现准确，裸目录退出码 `2` 并无损包装，同名消歧与增量同步通过 |
 | T13 多客户端跨跳轮转 | 按 [接手任务](../docs/ANTIGRAVITY.md)走完四段并在新项目执行一句话盲测 | 从本地文件恢复，逐跳有实测证据 |
+| T14 ~ T27（v0.5~v1.0） | 升级、薄指针、`.zip` 直装、隐形快照、事件内核、死胡同、零信任证据、熔断、记忆代谢、联邦、MCP 与 Hooks | 全套确定性端到端实测通过 |
+| T28 内核闭环加固 | 双源漂移防覆盖、步骤级基线白名单、`task complete` 拦截与 `archive --reset` 日志轮转 | 不覆盖手改、不误报跨步骤文件、阻断 `stale` 伪完成、保留全局死胡同 |
+| T29 记忆预算与整理 | `smart` 符号锚点防误报、`append`/`patch`、`recall --budget`、`INDEX.md` 200 行上限与 `consolidate` | 无关修改不误报、增量不丢正文、严格预算截断、自动整理补索引 |
+| T30 四阶段 Hooks 升级 | 跨机相对路径、`SessionStart` 注入、`Stop` 树未变去重、`PreCompact` 与 `PreToolUse` 拦截 | 相对路径可迁移、注入真实死胡同、跳过重复快照、越界/高危返回退出码 `2` |
+| T31 MCP v1.1.0 协议扩展 | `resources/list`/`read`、`prompts/list`/`get` 与进程内直调 `awp_memory_manage` 新动作 | 能力声明完整、资源与模板可用、工具零错误返回且退出码 `0` |

@@ -179,6 +179,10 @@ export function writeUtf8NoBom(filePath, text) {
   fs.writeFileSync(filePath, Buffer.from(text, "utf8"));
 }
 
+export function sha256Text(text) {
+  return crypto.createHash("sha256").update(Buffer.from(String(text || ""), "utf8")).digest("hex").toUpperCase();
+}
+
 export function sha256Buffer(buffer) {
   return crypto.createHash("sha256").update(buffer).digest("hex").toUpperCase();
 }
@@ -1016,6 +1020,7 @@ export function computeCodeTreeHash(targetRoot) {
 
 /**
  * Return changed code file paths (POSIX relative, excluding .awp/) in a Git worktree.
+ * Falls back to empty array outside Git worktrees.
  */
 export function getChangedCodeFiles(targetRoot) {
   const absRoot = path.resolve(targetRoot);

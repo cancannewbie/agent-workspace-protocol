@@ -4,10 +4,31 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { lstatSafe, parseArgs, readFileBufferChecked, writeUtf8NoBom } from "./_shared.mjs";
+import { buildContextData } from "./context.mjs";
+import {
+  appendMemory,
+  auditMemories,
+  confirmMemory,
+  consolidateMemories,
+  patchMemory,
+  recallMemoriesWithBudget,
+  retireMemory,
+  saveMemory,
+} from "./memory.mjs";
+import {
+  deadendAdd,
+  loadDeadEnds,
+  loadState,
+  taskComplete,
+  taskPlan,
+  taskStart,
+  taskStep,
+  taskSync,
+} from "./state.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SELF_PATH = fileURLToPath(import.meta.url);
-const SERVER_INFO = { name: "awp-mcp", version: "1.0.0" };
+const SERVER_INFO = { name: "awp-mcp", version: "1.1.0" };
 
 function scriptPath(name) {
   return path.join(__dirname, name);
@@ -28,26 +49,29 @@ function runScriptJson(scriptName, args) {
 const TOOLS = [
   {
     name: "awp_resume",
-    description: "Read minimal AWP cold-start context (TASK, HANDOFF, INDEX.md, dead-ends, stale/escalation alerts, git status) without expanding all memory bodies.",
+    description:
+      "Read minimal AWP cold-start context (TASK, HANDOFF, budgeted INDEX.md, dead-ends, stale/escalation alerts, git status, static/dynamic sections) without expanding all memory bodies.",
     inputSchema: {
       type: "object",
       properties: {
         target: { type: "string", description: "Target project root directory (defaults to cwd)." },
         home: { type: "string", description: "Optional AWP_HOME override." },
         withLinks: { type: "boolean", description: "Include read-only summaries from linked repositories." },
+        memoryBudget: { type: "integer", description: "Max character budget for recalled memories (default 4000)." },
       },
     },
   },
   {
     name: "awp_checkpoint",
-    description: "Update AWP structured task state/journal (start, plan, step, complete) and optionally create a shadow Git snapshot.",
+    description:
+      "Update AWP structured task state/journal (start, plan, step, complete, sync) and optionally create a shadow Git snapshot.",
     inputSchema: {
       type: "object",
       properties: {
         target: { type: "string", description: "Target project root directory." },
         action: {
           type: "string",
-          enum: ["start", "plan", "step", "complete", "snapshot"],
+          enum: ["start", "plan", "step", "complete", "sync", "snapshot"],
           description: "Operation type (default: step).",
         },
         id: { type: "string", description: "Task ID (for action=start)." },
@@ -60,6 +84,8 @@ const TOOLS = [
         status: { type: "string", enum: ["pending", "in_progress", "done", "blocked"] },
         note: { type: "string" },
         trust: { type: "string", enum: ["claimed", "human-locked"] },
+        strict: { type: "boolean", description: "Require all steps done and non-stale attested verification for complete." },
+        force: { type: "boolean" },
         label: { type: "string", description: "Label for shadow Git snapshot." },
         snapshot: { type: "boolean", description: "Also create a shadow Git snapshot after updating state." },
         agent: { type: "string", description: "Agent identifier." },
@@ -68,7 +94,8 @@ const TOOLS = [
   },
   {
     name: "awp_verify",
-    description: "Execute a verification command to issue code-tree attested evidence, check file whitelist, or lock/resolve escalation.",
+    description:
+      "Execute a verification command to issue code-tree attested evidence, check step-baseline file whitelist, or lock/resolve escalation.",
     inputSchema: {
       type: "object",
       properties: {
@@ -84,7 +111,8 @@ const TOOLS = [
   },
   {
     name: "awp_deadend_record",
-    description: "Record a rejected approach and objective failure reason into .awp/dead-ends.jsonl so future agents do not repeat the mistake.",
+    description:
+      "Record a rejected approach and objective failure reason into .awp/dead-ends.jsonl so future agents do not repeat the mistake.",
     inputSchema: {
       type: "object",
       required: ["approach", "reason"],
@@ -95,36 +123,49 @@ const TOOLS = [
         evidence: { type: "string" },
         files: { type: "string", description: "Comma-separated related file paths." },
         avoid: { type: "string", description: "Explicit rule for avoiding this path." },
+        global: { type: "boolean", description: "Mark dead-end as cross-task global pitfall." },
         agent: { type: "string" },
       },
     },
   },
   {
     name: "awp_memory_manage",
-    description: "Save, audit, confirm, retire, or recall code-anchored long-term memories.",
+    description:
+      "Save, append, patch, audit, confirm, retire, recall, or consolidate code-anchored long-term memories.",
     inputSchema: {
       type: "object",
       required: ["action"],
       properties: {
         target: { type: "string" },
-        action: { type: "string", enum: ["save", "audit", "confirm", "retire", "recall"] },
+        action: {
+          type: "string",
+          enum: ["save", "append", "patch", "audit", "confirm", "retire", "recall", "consolidate"],
+        },
         topic: { type: "string" },
         title: { type: "string" },
+        type: { type: "string", enum: ["decision", "feedback", "pitfall", "reference", "user"] },
+        anchorMode: { type: "string", enum: ["smart", "strict"] },
         content: { type: "string" },
+        oldText: { type: "string", description: "Old snippet to replace (for action=patch)." },
+        newText: { type: "string", description: "Replacement text (for action=patch)." },
         when: { type: "string" },
         anchors: { type: "string", description: "Comma-separated code anchors (e.g. src/a.mjs#fn)." },
         triggers: { type: "string", description: "Comma-separated path globs or keywords." },
         files: { type: "string", description: "Comma-separated file paths for recall." },
         query: { type: "string" },
+        budget: { type: "integer", description: "Max character budget for recall (default 4000)." },
+        limit: { type: "integer", description: "Max recalled items (default 5)." },
         reason: { type: "string" },
         replacedBy: { type: "string" },
         update: { type: "boolean" },
+        apply: { type: "boolean", description: "Apply index cleanup during consolidate." },
       },
     },
   },
   {
     name: "awp_skill_install",
-    description: "Install a skill (name, local dir, or .zip archive) into the current project's .agents/skills/<name>/ by default.",
+    description:
+      "Install a skill (name, local dir, or .zip archive) into the current project's .agents/skills/<name>/ by default.",
     inputSchema: {
       type: "object",
       required: ["source"],
@@ -138,7 +179,8 @@ const TOOLS = [
   },
   {
     name: "awp_skill_load",
-    description: "Load a skill's SKILL.md body and bundled resource paths following AWP priority (project > local sources > global).",
+    description:
+      "Load a skill's SKILL.md body and bundled resource paths following AWP priority (project > local sources > global).",
     inputSchema: {
       type: "object",
       required: ["nameOrPath"],
@@ -152,134 +194,305 @@ const TOOLS = [
   },
 ];
 
+const RESOURCES = [
+  {
+    uri: "awp://context",
+    name: "AWP Cold-Start Context",
+    description: "Minimal structured cold-start context JSON (static/dynamic sections, dead-ends, alerts).",
+    mimeType: "application/json",
+  },
+  {
+    uri: "awp://task",
+    name: "AWP Active Task",
+    description: "Current .awp/TASK.md content.",
+    mimeType: "text/markdown",
+  },
+  {
+    uri: "awp://handoff",
+    name: "AWP Active Handoff",
+    description: "Current .awp/HANDOFF.md five-element handoff summary.",
+    mimeType: "text/markdown",
+  },
+  {
+    uri: "awp://memory/index",
+    name: "AWP Memory Index",
+    description: "Current .awp/memory/INDEX.md index.",
+    mimeType: "text/markdown",
+  },
+  {
+    uri: "awp://deadends",
+    name: "AWP Active Dead-Ends",
+    description: "Active and global dead-ends JSON list for the current workspace.",
+    mimeType: "application/json",
+  },
+];
+
+const PROMPTS = [
+  {
+    name: "awp_resume_session",
+    description: "Generate a concise session-resume prompt from current AWP task, handoff, dead-ends, and user redlines.",
+    arguments: [
+      { name: "target", description: "Optional project root directory (defaults to cwd).", required: false },
+    ],
+  },
+  {
+    name: "awp_handoff_summary",
+    description: "Guide the agent to write or verify a clean 5-element AWP handoff before ending a session.",
+    arguments: [
+      { name: "target", description: "Optional project root directory (defaults to cwd).", required: false },
+    ],
+  },
+  {
+    name: "awp_memory_consolidate",
+    description: "Review suspect memories, unindexed files, and dead-end promotion candidates to keep AWP memory lean.",
+    arguments: [
+      { name: "target", description: "Optional project root directory (defaults to cwd).", required: false },
+    ],
+  },
+];
+
+function readResource(uri, targetRoot = process.cwd()) {
+  const absRoot = path.resolve(targetRoot);
+  if (uri === "awp://context") {
+    const ctx = buildContextData(absRoot);
+    return { uri, mimeType: "application/json", text: JSON.stringify(ctx, null, 2) };
+  }
+  if (uri === "awp://task") {
+    const p = path.join(absRoot, ".awp", "TASK.md");
+    if (!fs.existsSync(p)) throw new Error(`未找到 ${p}`);
+    return { uri, mimeType: "text/markdown", text: readFileBufferChecked(p).text };
+  }
+  if (uri === "awp://handoff") {
+    const p = path.join(absRoot, ".awp", "HANDOFF.md");
+    if (!fs.existsSync(p)) throw new Error(`未找到 ${p}`);
+    return { uri, mimeType: "text/markdown", text: readFileBufferChecked(p).text };
+  }
+  if (uri === "awp://memory/index") {
+    const p = path.join(absRoot, ".awp", "memory", "INDEX.md");
+    if (!fs.existsSync(p)) throw new Error(`未找到 ${p}`);
+    return { uri, mimeType: "text/markdown", text: readFileBufferChecked(p).text };
+  }
+  if (uri === "awp://deadends") {
+    const st = loadState(absRoot);
+    const deadEnds = loadDeadEnds(absRoot, { taskId: st?.taskId || null });
+    return { uri, mimeType: "application/json", text: JSON.stringify({ count: deadEnds.length, deadEnds }, null, 2) };
+  }
+  throw new Error(`未知资源 URI: ${uri}`);
+}
+
+function getPrompt(name, promptArgs = {}) {
+  const target = path.resolve(promptArgs?.target || process.cwd());
+  if (name === "awp_resume_session") {
+    const ctx = buildContextData(target);
+    const deLines = ctx.deadEnds.map((d) => `- [${d.id}] ${d.approach} => ${d.reason} (${d.avoidRule})`).join("\n") || "无";
+    const redlines = ctx.userProfile?.redlines?.join("；") || "无";
+    return {
+      description: "Resume AWP session with minimal context and active dead-end guardrails",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: [
+              `请接续项目 ${ctx.projectId}（任务 ${ctx.taskId} · 状态 ${ctx.taskState}）。`,
+              `个人红线：${redlines}`,
+              `已否决路径（禁止重踩）：\n${deLines}`,
+              `当前交接：\n${ctx.handoff.trim()}`,
+              `请先复核工作树现状，再按当前执行清单推进下一步。`,
+            ].join("\n\n"),
+          },
+        },
+      ],
+    };
+  }
+  if (name === "awp_handoff_summary") {
+    const ctx = buildContextData(target);
+    return {
+      description: "Summarize current session into AWP 5-element handoff",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: [
+              `请根据工作树实况刷新任务 ${ctx.taskId} 的精简五要素交接（任务 ID、实际进度与相关文件、验证及结果、未完成项及阻塞、下一步）：`,
+              `当前交接快照：\n${ctx.handoff.trim()}`,
+            ].join("\n\n"),
+          },
+        },
+      ],
+    };
+  }
+  if (name === "awp_memory_consolidate") {
+    const report = consolidateMemories(target, { apply: false });
+    return {
+      description: "Consolidate AWP long-term memories and dead-end promotion candidates",
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: [
+              `请审阅以下 AWP 记忆整理报告，复核 suspect 记忆、决定是否升华候选死胡同，并精简 INDEX.md：`,
+              JSON.stringify(report, null, 2),
+            ].join("\n\n"),
+          },
+        },
+      ],
+    };
+  }
+  throw new Error(`未知 Prompt: ${name}`);
+}
+
 function executeTool(name, rawArgs = {}) {
   const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
   const target = path.resolve(args.target || process.cwd());
 
-  if (name === "awp_resume") {
-    const cliArgs = ["--target", target, "--json"];
-    if (args.home) cliArgs.push("--home", String(args.home));
-    if (args.withLinks) cliArgs.push("--with-links");
-    const res = runScriptJson("context.mjs", cliArgs);
-    return { text: res.stdout || res.stderr, isError: res.status !== 0 };
-  }
+  try {
+    if (name === "awp_resume") {
+      const ctx = buildContextData(target, {
+        home: args.home || null,
+        withLinks: Boolean(args.withLinks),
+        memoryBudget: args.memoryBudget ? Number(args.memoryBudget) : undefined,
+      });
+      return { text: JSON.stringify(ctx, null, 2), isError: false };
+    }
 
-  if (name === "awp_checkpoint") {
-    const action = args.action || "step";
-    let primaryOut = null;
-    if (action === "snapshot") {
-      const cpArgs = ["create", "--target", target, "--json"];
-      if (args.label) cpArgs.push("--label", String(args.label));
-      const res = runScriptJson("checkpoint.mjs", cpArgs);
+    if (name === "awp_checkpoint") {
+      const action = args.action || "step";
+      if (action === "snapshot") {
+        const cpArgs = ["create", "--target", target, "--json"];
+        if (args.label) cpArgs.push("--label", String(args.label));
+        const res = runScriptJson("checkpoint.mjs", cpArgs);
+        return { text: res.stdout || res.stderr, isError: res.status !== 0 };
+      }
+
+      let primaryOut;
+      if (action === "start") {
+        primaryOut = taskStart(target, args);
+      } else if (action === "plan") {
+        primaryOut = taskPlan(target, { stepsJson: args.stepsJson, agent: args.agent });
+      } else if (action === "step") {
+        primaryOut = taskStep(target, {
+          id: args.stepId || args.id,
+          status: args.status,
+          note: args.note,
+          trust: args.trust,
+          agent: args.agent,
+        });
+      } else if (action === "complete") {
+        primaryOut = taskComplete(target, {
+          note: args.note,
+          agent: args.agent,
+          strict: Boolean(args.strict),
+          force: Boolean(args.force),
+        });
+      } else if (action === "sync") {
+        primaryOut = taskSync(target);
+      } else {
+        throw new Error(`未知 checkpoint action: ${action}`);
+      }
+
+      if (args.snapshot) {
+        const snapArgs = ["create", "--target", target, "--json"];
+        if (args.label) snapArgs.push("--label", String(args.label));
+        const snapRes = runScriptJson("checkpoint.mjs", snapArgs);
+        if (snapRes.status === 0) {
+          primaryOut.snapshot = JSON.parse(snapRes.stdout);
+        }
+      }
+      return { text: JSON.stringify(primaryOut, null, 2), isError: false };
+    }
+
+    if (name === "awp_verify") {
+      const action = args.action || "run";
+      const vArgs = [action, "--target", target, "--json"];
+      if (args.cmd) vArgs.push("--cmd", String(args.cmd));
+      if (args.stepId) vArgs.push("--step", String(args.stepId));
+      if (args.autoDone) vArgs.push("--auto-done");
+      if (args.note) vArgs.push("--note", String(args.note));
+      if (args.agent) vArgs.push("--agent", String(args.agent));
+      const res = runScriptJson("verify.mjs", vArgs);
+      if (res.stdout) {
+        try {
+          JSON.parse(res.stdout);
+          return { text: res.stdout, isError: false };
+        } catch {
+          // Fallback to error below
+        }
+      }
       return { text: res.stdout || res.stderr, isError: res.status !== 0 };
     }
 
-    const stArgs = ["task", action, "--target", target, "--json"];
-    if (action === "start") {
-      if (args.id) stArgs.push("--id", String(args.id));
-      if (args.goal) stArgs.push("--goal", String(args.goal));
-      if (args.steps) stArgs.push("--steps", String(args.steps));
-      if (args.acceptance) stArgs.push("--acceptance", String(args.acceptance));
-      if (args.tier) stArgs.push("--tier", String(args.tier));
-    } else if (action === "plan") {
-      if (args.stepsJson) stArgs.push("--steps-json", String(args.stepsJson));
-    } else if (action === "step") {
-      if (args.stepId || args.id) stArgs.push("--id", String(args.stepId || args.id));
-      if (args.status) stArgs.push("--status", String(args.status));
-      if (args.note) stArgs.push("--note", String(args.note));
-      if (args.trust) stArgs.push("--trust", String(args.trust));
-    } else if (action === "complete") {
-      if (args.note) stArgs.push("--note", String(args.note));
+    if (name === "awp_deadend_record") {
+      const res = deadendAdd(target, args);
+      return { text: JSON.stringify(res, null, 2), isError: false };
     }
-    if (args.agent) stArgs.push("--agent", String(args.agent));
 
-    const res = runScriptJson("state.mjs", stArgs);
-    if (res.status !== 0) {
-      return { text: res.stdout || res.stderr, isError: true };
-    }
-    primaryOut = JSON.parse(res.stdout);
-    if (args.snapshot) {
-      const snapArgs = ["create", "--target", target, "--json"];
-      if (args.label) snapArgs.push("--label", String(args.label));
-      const snapRes = runScriptJson("checkpoint.mjs", snapArgs);
-      if (snapRes.status === 0) {
-        primaryOut.snapshot = JSON.parse(snapRes.stdout);
+    if (name === "awp_memory_manage") {
+      const action = String(args.action || "").trim();
+      if (!action) throw new Error("awp_memory_manage 需要提供 action");
+
+      let res;
+      if (action === "save") {
+        res = saveMemory(target, args);
+      } else if (action === "append") {
+        res = appendMemory(target, args);
+      } else if (action === "patch") {
+        res = patchMemory(target, args);
+      } else if (action === "audit") {
+        res = { ok: true, ...auditMemories(target, { update: Boolean(args.update) }) };
+      } else if (action === "confirm") {
+        res = confirmMemory(target, args);
+      } else if (action === "retire") {
+        res = retireMemory(target, args);
+      } else if (action === "recall") {
+        const files = args.files
+          ? String(args.files)
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
+        const rec = recallMemoriesWithBudget(target, {
+          files,
+          query: args.query || "",
+          maxChars: args.budget ? Number(args.budget) : 4000,
+          maxItems: args.limit ? Number(args.limit) : 5,
+        });
+        res = { ok: true, files, count: rec.matched.length, ...rec };
+      } else if (action === "consolidate") {
+        res = consolidateMemories(target, { apply: Boolean(args.apply) });
+      } else {
+        throw new Error(`未知 memory action: ${action}`);
       }
+      return { text: JSON.stringify(res, null, 2), isError: false };
     }
-    return { text: JSON.stringify(primaryOut, null, 2), isError: false };
-  }
 
-  if (name === "awp_verify") {
-    const action = args.action || "run";
-    const vArgs = [action, "--target", target, "--json"];
-    if (args.cmd) vArgs.push("--cmd", String(args.cmd));
-    if (args.stepId) vArgs.push("--step", String(args.stepId));
-    if (args.autoDone) vArgs.push("--auto-done");
-    if (args.note) vArgs.push("--note", String(args.note));
-    if (args.agent) vArgs.push("--agent", String(args.agent));
-    const res = runScriptJson("verify.mjs", vArgs);
-    // Structured JSON from verify.mjs (including exit=1 failure or exit=2 escalation) is returned directly
-    if (res.stdout) {
-      try {
-        JSON.parse(res.stdout);
-        return { text: res.stdout, isError: false };
-      } catch {
-        // Fallback to error below
-      }
+    if (name === "awp_skill_install") {
+      if (!args.source) throw new Error("awp_skill_install 需要提供 source");
+      const sArgs = ["add", String(args.source), "--target", target, "--json"];
+      if (args.force) sArgs.push("--force");
+      if (args.home) sArgs.push("--home", String(args.home));
+      const res = runScriptJson("skill.mjs", sArgs);
+      return { text: res.stdout || res.stderr, isError: res.status !== 0 };
     }
-    return { text: res.stdout || res.stderr, isError: res.status !== 0 };
-  }
 
-  if (name === "awp_deadend_record") {
-    const dArgs = ["deadend", "add", "--target", target, "--json"];
-    if (args.approach) dArgs.push("--approach", String(args.approach));
-    if (args.reason) dArgs.push("--reason", String(args.reason));
-    if (args.evidence) dArgs.push("--evidence", String(args.evidence));
-    if (args.files) dArgs.push("--files", String(args.files));
-    if (args.avoid) dArgs.push("--avoid", String(args.avoid));
-    if (args.agent) dArgs.push("--agent", String(args.agent));
-    const res = runScriptJson("state.mjs", dArgs);
-    return { text: res.stdout || res.stderr, isError: res.status !== 0 };
-  }
+    if (name === "awp_skill_load") {
+      if (!args.nameOrPath) throw new Error("awp_skill_load 需要提供 nameOrPath");
+      const lArgs = ["load", String(args.nameOrPath), "--target", target, "--json"];
+      if (args.source) lArgs.push("--source", String(args.source));
+      if (args.home) lArgs.push("--home", String(args.home));
+      const res = runScriptJson("skill.mjs", lArgs);
+      return { text: res.stdout || res.stderr, isError: res.status !== 0 };
+    }
 
-  if (name === "awp_memory_manage") {
-    const action = String(args.action || "").trim();
-    if (!action) throw new Error("awp_memory_manage 需要提供 action");
-    const mArgs = [action, "--target", target, "--json"];
-    if (args.topic) mArgs.push("--topic", String(args.topic));
-    if (args.title) mArgs.push("--title", String(args.title));
-    if (args.content) mArgs.push("--content", String(args.content));
-    if (args.when) mArgs.push("--when", String(args.when));
-    if (args.anchors) mArgs.push("--anchors", String(args.anchors));
-    if (args.triggers) mArgs.push("--triggers", String(args.triggers));
-    if (args.files) mArgs.push("--files", String(args.files));
-    if (args.query) mArgs.push("--query", String(args.query));
-    if (args.reason) mArgs.push("--reason", String(args.reason));
-    if (args.replacedBy) mArgs.push("--replaced-by", String(args.replacedBy));
-    if (args.update) mArgs.push("--update");
-    const res = runScriptJson("memory.mjs", mArgs);
-    return { text: res.stdout || res.stderr, isError: res.status !== 0 };
+    throw new Error(`未知 MCP 工具: ${name}`);
+  } catch (err) {
+    return {
+      text: JSON.stringify({ ok: false, error: err.message }, null, 2),
+      isError: true,
+    };
   }
-
-  if (name === "awp_skill_install") {
-    if (!args.source) throw new Error("awp_skill_install 需要提供 source");
-    const sArgs = ["add", String(args.source), "--target", target, "--json"];
-    if (args.force) sArgs.push("--force");
-    if (args.home) sArgs.push("--home", String(args.home));
-    const res = runScriptJson("skill.mjs", sArgs);
-    return { text: res.stdout || res.stderr, isError: res.status !== 0 };
-  }
-
-  if (name === "awp_skill_load") {
-    if (!args.nameOrPath) throw new Error("awp_skill_load 需要提供 nameOrPath");
-    const lArgs = ["load", String(args.nameOrPath), "--target", target, "--json"];
-    if (args.source) lArgs.push("--source", String(args.source));
-    if (args.home) lArgs.push("--home", String(args.home));
-    const res = runScriptJson("skill.mjs", lArgs);
-    return { text: res.stdout || res.stderr, isError: res.status !== 0 };
-  }
-
-  throw new Error(`未知 MCP 工具: ${name}`);
 }
 
 function sendRpc(obj, mode) {
@@ -314,7 +527,7 @@ function handleRpcMessage(msg, mode) {
           id: msg.id,
           result: {
             protocolVersion,
-            capabilities: { tools: {} },
+            capabilities: { tools: {}, resources: {}, prompts: {} },
             serverInfo: SERVER_INFO,
           },
         },
@@ -351,6 +564,31 @@ function handleRpcMessage(msg, mode) {
       return;
     }
 
+    if (method === "resources/list") {
+      sendRpc({ jsonrpc: "2.0", id: msg.id, result: { resources: RESOURCES } }, mode);
+      return;
+    }
+
+    if (method === "resources/read") {
+      const uri = msg.params?.uri;
+      const item = readResource(uri, process.cwd());
+      sendRpc({ jsonrpc: "2.0", id: msg.id, result: { contents: [item] } }, mode);
+      return;
+    }
+
+    if (method === "prompts/list") {
+      sendRpc({ jsonrpc: "2.0", id: msg.id, result: { prompts: PROMPTS } }, mode);
+      return;
+    }
+
+    if (method === "prompts/get") {
+      const pName = msg.params?.name;
+      const pArgs = msg.params?.arguments || {};
+      const result = getPrompt(pName, pArgs);
+      sendRpc({ jsonrpc: "2.0", id: msg.id, result }, mode);
+      return;
+    }
+
     sendRpc(
       {
         jsonrpc: "2.0",
@@ -376,7 +614,6 @@ function startServe() {
 
   function drain() {
     while (buffer.length > 0) {
-      // Trim leading whitespace/newlines for line-delimited mode
       const preview = buffer.toString("utf8", 0, Math.min(buffer.length, 32));
       if (/^[\r\n\s]+$/.test(preview) && buffer.length <= 32) {
         buffer = Buffer.alloc(0);
@@ -521,7 +758,6 @@ function manageCodexTomlMcp(targetRoot, mcpArgPath, mode) {
     return { client: "codex", path: cfgPath, status: "uninstalled" };
   }
 
-  // install
   if (hasManual) {
     return { client: "codex", path: cfgPath, status: "kept-manual" };
   }
@@ -570,7 +806,6 @@ function manageJsonMcpConfig(targetRoot, clientName, relFile, mcpArgPath, mode) 
     return { client: clientName, path: cfgPath, status: "uninstalled" };
   }
 
-  // install
   const desired = {
     command: "node",
     args: [mcpArgPath, "serve"],
@@ -659,7 +894,7 @@ function cmdConfig(opts) {
 }
 
 function printHelp() {
-  console.log(`AWP 单文件零依赖 MCP Server (awp mcp)
+  console.log(`AWP 单文件零依赖 MCP Server v${SERVER_INFO.version} (awp mcp)
 
 用法:
   awp mcp [serve]
