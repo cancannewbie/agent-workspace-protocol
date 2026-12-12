@@ -4,13 +4,13 @@
 [![Release](https://img.shields.io/github/v/release/cancannewbie/agent-workspace-protocol)](https://github.com/cancannewbie/agent-workspace-protocol/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**AWP** 是一套基于项目内纯文本文件（Markdown + JSON）的跨智能体协作协议：不依赖数据库、后台服务或特定 IDE，让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor** 等任意编程智能体在同一工作区中无损接力、统一管理本地技能，并在切换会话或机器后零失真恢复进度。
+**AWP v1.0.0** 是一套 **零外部依赖** 的跨智能体协作协议与本地运行时：把“靠提示词祈祷模型遵守”升级为 **「确定性内核 + 多客户端适配投影 + 单文件 MCP 硬工具 + 生命周期 Hooks 自动兜底」**，同时保留纯文本文件底座向后兼容，让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor / GitHub Copilot** 在同一项目内真正做到 **自动适配、全面接入、切换无感**。
 
 ---
 
 ## ⚡ 一键使用（只看这里就够了）
 
-在你的项目根目录执行**这一条命令**即可全套就绪（已装 Node.js >= 18 时自动启用完整工作区、薄指针、项目内 Skill/MCP、Hooks 并自动写入项目级 MCP 配置——**以后无论是否关机重启，重新进入项目开对话都会自动拉起 `awp-mcp`**；未安装时会自动完成基础初始化并提示安装 Node.js 官方 LTS 版本 `https://nodejs.org/`）：
+在目标项目根目录执行**这一条命令**即可全套就绪（已存在 AWP 记录的项目重跑同一条命令自动进入**无损版本升级模式**，完整保留所有历史任务/交接/记忆/归档）：
 
 - **macOS / Linux**：
   ```sh
@@ -21,150 +21,115 @@
   irm https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-init.ps1 | iex
   ```
 
-完成后照常和任意智能体对话即可：任务、交接、记忆会自动维护，开新对话或切换智能体会自动接续，不用记任何指令；已存在 AWP 记录的项目重跑同一条命令会自动进入无损版本升级模式。
-（已有 Node.js >= 18 时也可用 `npx --yes github:cancannewbie/agent-workspace-protocol init`；想暂停自动托管直接对智能体说“暂停 AWP 自动托管”或把 `.awp/workspace.json` 的 `"autopilot"` 设为 `false`。）
+### 自动适配行为
 
-> 下面的内容都是进阶说明，按需查阅即可。
+- **已安装 Node.js >= 18**：一条命令自动完成：
+  1. 初始化或无损升级 `.awp/` 与根目录 `AGENTS.md`（默认开启 `"autopilot": true`）；
+  2. 多客户端薄指针投影（`CLAUDE.md`，检测到 `.cursor/` / `.github/` 时自动补齐 `.cursor/rules/awp.mdc` / `.github/copilot-instructions.md`）；
+  3. 将完整零依赖工具链与 MCP Server 落盘到项目内 `.agents/skills/awp/`；
+  4. 为已检测到的 `.claude/` / `.cursor/` 幂等挂载 `SessionStart` / `Stop` 生命周期 Hooks；
+  5. 无损写入项目级 MCP 配置（`.codex/config.toml`、`.mcp.json`、`.cursor/mcp.json`）——**以后无论关机重启多少次，重新进入项目开对话时客户端会自动拉起 `awp-mcp`**。
+- **未安装 Node.js（或版本 < 18）**：自动输出 **Node.js 官方 LTS 版本（`https://nodejs.org/`）** 安装指引，同时以零依赖纯脚本完成基础工作区初始化（装好官方 LTS 后重跑同一条命令即自动无损升级补齐全部 `v1.0.0` 能力）。
 
----
-
-## 四大关键能力与真实应用场景
-
-### 1. 初始化即无感托管（Autopilot）：对话中全自动接力，且克制不啰嗦
-- **典型场景**：初始化一次后，日常只顾写代码或聊需求，不需要反复手敲“开始任务 / 保存进度 / 交接任务”；开新对话或切换另一款智能体时自动接续进度，同时**不重读全量记忆文件**撑爆上下文。
-- **核心机制**：
-  - **默认开启、随时可开关**：`.awp/workspace.json` 默认启用 `"autopilot": true`（保留 `protocolVersion: "0.1.0"` 完全向后兼容），可随时通过 `awp autopilot off | on | status` 切换。
-  - **硬工具 + 生命周期 Hooks 双轨增强（`v1.0.0`）**：除开箱即用的 `AGENTS.md` 纯文本托管外，提供零依赖单文件 `awp mcp serve`（暴露 `awp_resume` / `awp_checkpoint` / `awp_verify` / `awp_deadend_record` / `awp_memory_manage` / `awp_skill_install` / `awp_skill_load`）与 `awp hooks install`（`SessionStart`/`Stop` 自动追加事件日志与隐形快照兜底），支持 `awp adapt` 一键投影 `CLAUDE.md`、`.cursor/rules/awp.mdc`、`.github/copilot-instructions.md` 薄指针。
-  - **三档价值闸门（绝不写流水账）**：纯问答与只读查看**零写入**；实质推进（新需求/改代码/决策/验收）静默维护 `TASK.md` 与精简五要素 `HANDOFF.md`（每项 1~2 行，末尾仅附 1 行 `[AWP]` 状态）；仅跨任务硬知识沉淀到 `.awp/memory/`。
-  - **自适应免单独维护**：根目录 `AGENTS.md` 作为单一规则源，初始化默认排他生成 3 行 `CLAUDE.md` 薄指针（仅引用 `@AGENTS.md`，可用 `--no-claude-md` 关闭），切换 Antigravity / Codex / Claude Code / Cursor 无需分别维护多套规则。
-  - **最小上下文恢复（`awp context`）**：新会话冷启动只读 `TASK.md`、`HANDOFF.md`、`memory/INDEX.md` 索引及工作树变更，**禁止全量展开 `.awp/memory/*.md` 正文**，仅命中索引「何时读取」时单点加载。
-
-### 2. 跨客户端无损接力：换了工具也能直接干，不偏航不丢进度
-- **典型场景**：用 **Antigravity** 拆解需求建好任务 → 切到 **Codex** 补用例写代码 → 转给 **DeepSeek Harness** / **Claude Code** 修复测试 → 最后回到 **Antigravity** 独立复跑验收并归档。
-- **核心保障**：
-  - **方向防偏离（`AWP-002`）**：`.awp/PROJECT.md` 与 `.awp/PLAN.md` 锁定目标、**非目标**与工程约束，智能体开新任务或做取舍前强制对齐，冲突时先确认再改写。
-  - **交接即实证（`AWP-006`）**：`.awp/HANDOFF.md` 固定五要素（任务 ID、实际进度、实测命令输出/退出码、未完与阻塞、唯一可执行下一步），没有实跑证据的一律标「未验证」。
-  - **长期知识沉淀（`AWP-004`）**：把踩坑结论与架构约束记入 `.awp/memory/`，按需索引加载，不污染上下文。
-
-### 3. 本地技能目录统一管理：你的技能，一句话跨端加载与同步
-- **典型场景**：本地攒了一堆提示词、脚本或半成品技能文件夹，想让不同客户端随时按名称加载、改完一处自动同步所有端、或打包带到离线机器。
-- **开箱即用**：
-  - **用户级目录绑定**：`awp skill source add <你的本地目录>` 将配置保存在 `~/.awp/config.json`（不向业务项目写入任何本机路径），智能发现**单技能目录**、**扁平技能库**及**最多 3 层分类目录**。
-  - **一句话直接加载**：发送 `使用 AWP 加载技能 <名称或路径>`（或运行 `awp skill load <名称|路径>`），直接返回 `SKILL.md` 正文与附带脚本/文档索引；若遇到无 `SKILL.md` 的裸目录会提示用 `awp skill wrap <目录>` 一键无损包装。
-  - **增量同步与离线便携**：本地改完技能后运行 `awp skill sync` 按 SHA-256 仅更新发生变化的客户端副本；运行 `awp skill bundle --all --out ./my-skills-bundle` 导出含纯 Shell / PowerShell 安装器的零 Node.js 离线包。
-
-### 4. 存量项目无损接入 & 确定性体检：零覆盖风险，防跨平台踩坑
-- **典型场景**：向一个已有代码、已有 `AGENTS.md` 的老项目接入 AWP，且团队成员同时使用 Windows / macOS / Linux。
-- **开箱即用**：
-  - **安全排他接入**：`awp init` 仅补齐缺失文件并默认排他生成 `CLAUDE.md` 薄指针，既有文件原字节保留；确认要合入入口时可加 `--merge-agents`（幂等追加无感托管规则），如需关闭自动托管或跳过薄指针可传 `--no-autopilot` / `--no-claude-md`。
-  - **跨平台一键体检**：`awp check` 自动核对 `.awp/workspace.json` Schema、UTF-8 无 BOM、任务/交接 ID 一致性、符号链接/重解析点隔离、全项目 Markdown 断链，以及**磁盘真实文件名大小写**（提前拦截 Windows/macOS 下隐藏的大小写错误，防止迁移到 Linux 后失效）。
+> 已有 Node.js >= 18 时也可用 `npx --yes github:cancannewbie/agent-workspace-protocol init --copy-skill --auto-hooks --auto-mcp`；想暂停自动托管直接把 `.awp/workspace.json` 的 `"autopilot"` 设为 `false` 或运行 `awp autopilot off`。
 
 ---
 
-## 一分钟从 GitHub 安装（支持 Windows / macOS / Linux）
+## 六大核心能力与真实应用场景（v1.0.0）
 
-### 方式 1：推荐 · npm / npx 直接从 GitHub 安装全局 `awp` CLI + Skill（需 Node.js >= 18）
+### 1. 一条命令全套启动 & 无感自动托管（Autopilot）
+- **写前拆清单与阶段落盘（抗中途中断）**：接到自然语言需求时，智能体在改动业务代码前先拆成可勾选执行清单（`- [ ]`）落盘 `TASK.md` 与初始 `HANDOFF.md`，每完成一项立即勾选 `- [x]` 并刷新检查点；纯问答与只读查看保持零写入。
+- **切换主动询问接力**：开启新对话或切换智能体时先最小冷启动读取 `workspace.json`、`TASK.md`、`HANDOFF.md` 与 `memory/INDEX.md`（不展开全量记忆正文），若存在未完成任务且开场宽泛则先简报并主动询问是否续接。
+- **已有记录无损升级**：重跑初始化自动进入 `upgrade` 模式，完整保留全部业务记录，仅原地升级 `AGENTS.md` 中的 Autopilot 规则区块与项目内 `.agents/skills/awp/`。
 
-```sh
-npm install -g github:cancannewbie/agent-workspace-protocol
-awp install --force
-```
+### 2. 单文件零依赖 MCP Server & 生命周期 Hooks（硬接管兜底）
+- **7 个确定性 MCP 原语（`awp mcp serve`）**：通过 stdio JSON-RPC 2.0 暴露 `awp_resume`、`awp_checkpoint`、`awp_verify`、`awp_deadend_record`、`awp_memory_manage`、`awp_skill_install`（强制默认落盘项目 `.agents/skills/<name>/`）与 `awp_skill_load`，不依赖模型自觉背规则。
+- **重启自动拉起与崩溃自动兜底（`awp hooks`）**：`SessionStart` 注入最小现场；`Stop` / `PostTool` 在会话退出或异常中断时自动向 `.awp/journal.jsonl` 追加变更指纹、创建隐形 Git 快照并刷新 `HANDOFF.md`。
 
-免全局安装一次性同步 Skill：`npx --yes github:cancannewbie/agent-workspace-protocol install --force`
+### 3. 抗强杀事件内核、死胡同账本、零信任证据与异构熔断
+- **抗强杀事件日志（`awp task`）**：结构化 `.awp/state.json` + 只追加 `.awp/journal.jsonl`，确定性自动渲染 `TASK.md` 与精简 5 要素 `HANDOFF.md`，彻底消除 ID 漂移与流水账。
+- **负向记忆 / 死胡同账本（`awp deadend`）**：记录“试过但失败的方案 + 客观报错 + 禁止再试条件”到 `.awp/dead-ends.jsonl`，新智能体冷启动置顶高亮提醒，防止重踩前任深坑。
+- **零信任证据与自动 `stale`（`awp verify`）**：真实执行命令并绑定 `exitCode + stdoutHash + codeTreeHash` 签发 `attested` 证据；代码一旦被改，旧证据自动降级为 `stale（已失效）`，支持 `human-locked` 人工锁死防模型篡改。
+- **异构降维与熔断升维**：微任务支持 `tier`、`filesWhitelist` 与 `maxRetries`；修改越界文件或连续失败达阈值时自动触发 `escalation` 熔断挂起并打包现场，待高阶模型或人工解卡（`awp verify resolve`）。
 
-### 方式 2：免 Git、免 Node.js · 一行远程脚本安装 Skill
+### 4. 隐形 Git 时间胶囊 & 代码锚定记忆代谢
+- **隐形 Git 快照（`awp checkpoint`）**：使用独立临时索引与私有 `refs/awp/checkpoints/*` 保存/回滚完整工作区现场，**零污染 `git log` 与 `git stash list`**（回滚前自动保留 `pre-restore-backup`）。
+- **代码锚定记忆免疫系统（`awp memory`）**：记忆通过 frontmatter 绑定文件/符号锚点（`anchors`）与路径 glob 触发器（`triggers`），代码删改自动标 `suspect` 告警，修改业务文件时精准单点召回关联记忆，淘汰条目以 `retired` 状态保留防断链。
 
-- **macOS / Linux**：
+### 5. 项目内技能统一管理（含 `.zip` 原生直装）
+- **默认项目内落盘**：`awp skill add <name|dir|file.zip>` 原生支持目录与 `.zip` 压缩包（内置 Zip Slip 路径穿越与符号链接安全拦截），强制安装到当前项目 `.agents/skills/<name>/`，**不因全局已有同名技能而跳过**，确保切换任意客户端立即可用。
+- **本地源绑定与同步**：`awp skill source add` 绑定本地多形态技能库（存 `~/.awp/config.json`），支持 `load` / `wrap` / `search` / `sync` / `bundle`。
+
+### 6. 个人大脑、跨项目雷达、跨仓联邦与团队分层
+- **个人大脑与跨项目雷达（`awp profile` / `awp radar`）**：用户级 `~/.awp/profile.json` 沉淀个人偏好与全局红线，跨项目自动继承；`~/.awp/registry.json` 一眼巡检本机所有项目停在哪一步。
+- **跨仓联邦与状态分层**：`workspace.json` 支持 `links` 关联上下游仓库（`awp context --with-links` 只读拉取联调摘要），团队仓库支持 `--local-state`（写入 `.git/info/exclude` 排除瞬态断点，不污染团队 PR）。
+
+---
+
+## 安装方式与常用命令速查
+
+### 全局安装或离线便携包（可选）
+
+- **npm / npx（需 Node.js >= 18）**：
+  ```sh
+  npm install -g github:cancannewbie/agent-workspace-protocol
+  awp install --force
+  ```
+- **免 Node.js 远程安装全局 Skill**：
   ```sh
   curl -fsSL https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-install.sh | sh
   ```
-- **Windows PowerShell**：
   ```powershell
   irm https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-install.ps1 | iex
   ```
+- **离线便携包**：`awp bundle --out ./awp-portable`（拷到无网机器运行 `sh install.sh --force` 或 `.\install.ps1 -Force`）。
 
-安装器会自动识别 `~/.agents/skills`、`$CODEX_HOME/skills`（或 `~/.codex/skills`）、`$CLAUDE_CONFIG_DIR/skills`（或 `~/.claude/skills`），并支持 `AWP_SKILL_TARGETS` 自定义多路径。
+### 全命令速查（`awp <command>`）
 
-### 方式 3：随项目自包含分发 / 离线便携包 / 克隆源码
-
-- **随业务仓库零配置分发**（新机器克隆你的项目即自带 AWP，无需提前装全局环境）：
-  ```sh
-  awp init --target <项目目录> --copy-skill --merge-agents --with-claude-md
-  ```
-- **导出 AWP 离线便携包**（拷到无网机器运行 `sh install.sh --force` 或 `.\install.ps1 -Force`）：
-  ```sh
-  awp bundle --out ./awp-portable
-  ```
-- **开发者克隆源码**：`git clone https://github.com/cancannewbie/agent-workspace-protocol.git` 后在根目录运行 `npm link && awp install --force`。
-
----
-
-## 常用自然语言指令 & 本地技能命令速查
-
-### 工作区托管控制与日常指令
-
-```sh
-awp init --target <项目目录> --copy-skill   # 一次初始化，默认开启 autopilot 并生成 CLAUDE.md 薄指针
-awp autopilot status | on | off             # 随时查看或开关无感自动托管（或对话说“暂停/开启 AWP 自动托管”）
-awp context                                 # 提取最小冷启动上下文（含 INDEX.md 与工作树状态，不展开记忆正文）
-```
-
-如需显式控制某一步骤，仍可在任意智能体中直接使用 8 条自然语言指令：
-
-| 指令 | 执行效果 |
-| --- | --- |
-| `使用 AWP 初始化项目` / `接入当前项目` | 建立或无损补齐 `.awp/`、`.agents/skills/` 与入口，保留既有 `AGENTS.md` |
-| `使用 AWP 开始任务` | 检查旧任务归档，对齐方向后建立任务 ID 与可验证验收条件 |
-| `使用 AWP 保存进度` | 更新 `HANDOFF.md` 实测进展，并沉淀长期经验到 `.awp/memory/` |
-| `使用 AWP 交接任务` / `继续任务` | 输出五字段精简交接，或从工作树实况与交接恢复执行 |
-| `使用 AWP 验收任务` | 独立复跑验证成果，标记完成并归档至 `.awp/archive/`（自动重算相对链接） |
-| `使用 AWP 检查项目` | 校验目录、Schema、UTF-8 无 BOM、磁盘大小写、ID 一致性与全部相对链接 |
-
-### 本地技能目录常用命令（`awp skill`）
-
-```sh
-awp skill source add <你的本地技能目录>         # 绑定本地技能目录（支持嵌套分类，存 ~/.awp/config.json）
-awp skill load <技能名或本地路径>               # 加载技能正文与资源（或对智能体说“使用 AWP 加载技能 ...”）
-awp skill wrap <无 SKILL.md 的裸目录>          # 无损补齐标准 SKILL.md，不改动原有脚本/文档
-awp skill search <关键词>                       # 跨项目、绑定源与全局目录模糊搜索技能
-awp skill sync                                  # 本地改完后按 SHA-256 增量同步到各客户端（加 --to-project 入项目）
-awp skill add <技能名或路径> --target <项目>     # 无损排他引入到某个业务项目
-awp skill bundle --all --out ./my-skills-bundle # 导出无 Node.js 离线多技能便携包
-```
+| 类别 | 核心命令 | 作用 |
+| --- | --- | --- |
+| **启动与适配** | `init` / `adapt` / `autopilot` | 初始化或无损升级工作区、投影多客户端薄指针、开关无感托管 |
+| **MCP 与钩子** | `mcp [serve\|install\|status\|uninstall\|config]` · `hooks` | 启停零依赖 MCP Server、写入项目级重启自动拉起配置、挂载/运行 Hooks |
+| **事件与校验** | `task` · `deadend` · `verify` · `context` | 维护事件日志、记录死胡同、签发代码树证据、提取最小冷启动现场 |
+| **快照与记忆** | `checkpoint` · `memory` · `check` · `archive` | 隐形 Git 快照回滚、代码锚定记忆代谢、全项目体检、归档重算链接 |
+| **技能与个人** | `skill` · `profile` · `radar` · `doctor` · `bundle` | 技能直装/绑定/同步、个人偏好红线、跨项目雷达、一致性体检与便携包 |
 
 ---
 
 ## 主流客户端兼容矩阵
 
-| 客户端 | 项目入口文件 | 技能目录 | 建议初始化参数 |
-| --- | --- | --- | --- |
-| **Antigravity** | `AGENTS.md` | `.agents/skills/` · `~/.agents/skills/` | `awp init --copy-skill`（默认已开启 Autopilot） |
-| **Codex** | `AGENTS.md` | `.agents/skills/` · `$CODEX_HOME/skills`（`~/.codex/skills`） | `awp init --merge-agents` |
-| **Claude Code** | `CLAUDE.md`（薄指针）→ `AGENTS.md` | `.agents/skills/` · `$CLAUDE_CONFIG_DIR/skills`（`~/.claude/skills`） | `awp init`（默认自动生成薄指针，无需重复维护） |
-| **DeepSeek Harness** | `AGENTS.md` / 显式提示 | `.agents/skills/` | `awp init --copy-skill` |
-| **Cursor / Gemini CLI** | `AGENTS.md` | `~/.cursor/skills/` · `~/.gemini/skills/` | `awp install --clients all --force` |
+| 客户端 | 入口投影 | MCP 自动配置 | 生命周期 Hooks | 技能发现目录 |
+| --- | --- | --- | --- | --- |
+| **Codex** | `AGENTS.md` | `.codex/config.toml` | Skill + Autopilot + MCP | `.agents/skills/` · `$CODEX_HOME/skills` |
+| **Claude Code** | `CLAUDE.md` → `AGENTS.md` | `.mcp.json` | `.claude/settings.json`（`SessionStart`/`Stop`） | `.agents/skills/` · `$CLAUDE_CONFIG_DIR/skills` |
+| **Cursor** | `.cursor/rules/awp.mdc` | `.cursor/mcp.json` | `.cursor/hooks.json`（`sessionStart`/`stop`） | `.agents/skills/` · `~/.cursor/skills/` |
+| **GitHub Copilot** | `.github/copilot-instructions.md` | `.mcp.json` / 兼容扩展 | `AGENTS.md` + MCP | `.agents/skills/` |
+| **Antigravity / DeepSeek Harness** | `AGENTS.md` | `awp mcp config --client generic` | MCP + Autopilot | `.agents/skills/` · `~/.agents/skills/` |
 
 ---
 
-## 六项核心规范（v0.1.0 契约）
+## 九项核心规范（AWP-001 ~ AWP-009）
 
 | 编号 | 协议规范 | 解决的问题 | 规范分卷 |
 | --- | --- | --- | --- |
-| **AWP-001** | Workspace Specification | 工作空间如何组织 | [AWP-001.md](specification/AWP-001.md) |
-| **AWP-002** | **Project Direction（核心）** | 如何确定统一执行方向 | [AWP-002.md](specification/AWP-002.md) |
-| **AWP-003** | Task Lifecycle | 如何创建、执行、完成任务 | [AWP-003.md](specification/AWP-003.md) |
-| **AWP-004** | Memory Management | 什么信息值得长期保存 | [AWP-004.md](specification/AWP-004.md) |
-| **AWP-005** | Skill Management | 如何发现、共享、复用技能 | [AWP-005.md](specification/AWP-005.md) |
-| **AWP-006** | **Handoff & Verification（核心）** | 如何交接任务及验证成果 | [AWP-006.md](specification/AWP-006.md) |
+| **AWP-001** | Workspace Specification | 工作空间如何组织与无损初始化/升级 | [AWP-001.md](specification/AWP-001.md) |
+| **AWP-002** | **Project Direction（核心）** | 如何确定统一执行方向与防偏离 | [AWP-002.md](specification/AWP-002.md) |
+| **AWP-003** | Task Lifecycle | 单一活跃任务状态机与归档 | [AWP-003.md](specification/AWP-003.md) |
+| **AWP-004** | Memory Management | 长期记忆索引与按需读取预算 | [AWP-004.md](specification/AWP-004.md) |
+| **AWP-005** | Skill Management | 跨端发现、共享、`.zip` 直装与本地目录 | [AWP-005.md](specification/AWP-005.md) |
+| **AWP-006** | **Handoff & Verification（核心）** | 五要素交接、独立复跑与 Autopilot | [AWP-006.md](specification/AWP-006.md) |
+| **AWP-007** | Event Kernel & Checkpoints | 抗强杀事件日志、零信任证据与隐形快照 | [AWP-007.md](specification/AWP-007.md) |
+| **AWP-008** | Dead-End, Escalation & Memory Decay | 死胡同账本、异构熔断与记忆代谢 | [AWP-008.md](specification/AWP-008.md) |
+| **AWP-009** | MCP, Hooks & Federation | 单文件 MCP Server、Hooks 与跨仓联邦 | [AWP-009.md](specification/AWP-009.md) |
 
-> 完整单页可携带总纲见 [PROTOCOL.md](.agents/skills/awp/references/PROTOCOL.md)，工作区校验 Schema 见 [workspace.schema.json](schemas/workspace.schema.json)。
+> 完整单页可携带总纲见 [PROTOCOL.md](.agents/skills/awp/references/PROTOCOL.md)，Schema 约束见 [workspace.schema.json](schemas/workspace.schema.json) 与 [state.schema.json](schemas/state.schema.json)。
 
 ---
 
 ## 仓库自测与文档导航
 
 ```sh
-npm test            # 运行 T01~T13 全套跨平台自动化验收
+npm test            # 运行 T01~T27 全套跨平台自动化验收
 npm run awp:context # 查看当前最小冷启动上下文（不含全量记忆正文）
 npm run awp:check   # 校验当前工作区结构、Schema、ID 一致性、大小写与相对链接
 npm run awp:doctor  # 核验本机全局 Skill 副本与源包是否完全一致
