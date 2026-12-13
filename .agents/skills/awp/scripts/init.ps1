@@ -7,6 +7,7 @@
   [switch]$CopySkill,
   [switch]$AutoHooks,
   [switch]$AutoMcp,
+  [string]$McpMode,
   [switch]$LocalState,
   [switch]$ZeroFootprint,
   [switch]$NoNode
@@ -41,7 +42,8 @@ if (-not $NoNode -and $nodeMajor -ge 18) {
   if ($NoClaudeMd) { $nodeArgs += '--no-claude-md' }
   if ($CopySkill) { $nodeArgs += '--copy-skill' }
   if ($AutoHooks) { $nodeArgs += '--auto-hooks' }
-  if ($AutoMcp) { $nodeArgs += '--auto-mcp' }
+  if ($McpMode) { $nodeArgs += @('--mcp', $McpMode) }
+  elseif ($AutoMcp) { $nodeArgs += '--auto-mcp' }
   if ($LocalState) { $nodeArgs += '--local-state' }
   if ($ZeroFootprint) { $nodeArgs += '--zero-footprint' }
   & node @nodeArgs

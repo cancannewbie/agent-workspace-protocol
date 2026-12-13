@@ -13,6 +13,7 @@ NO_CLAUDE_MD=0
 COPY_SKILL=0
 AUTO_HOOKS=0
 AUTO_MCP=0
+MCP_MODE=""
 LOCAL_STATE=0
 ZERO_FOOTPRINT=0
 NO_NODE=0
@@ -43,6 +44,12 @@ while [ "$#" -gt 0 ]; do
     --copy-skill) COPY_SKILL=1 ;;
     --auto-hooks) AUTO_HOOKS=1 ;;
     --auto-mcp) AUTO_MCP=1 ;;
+    --mcp)
+      shift
+      [ "$#" -gt 0 ] || { echo "ERROR: --mcp requires a value" >&2; exit 1; }
+      MCP_MODE="$1"
+      ;;
+    --mcp=*) MCP_MODE="${1#--mcp=}" ;;
     --local-state) LOCAL_STATE=1 ;;
     --zero-footprint|--stealth) ZERO_FOOTPRINT=1 ;;
     --no-node) NO_NODE=1 ;;
@@ -84,7 +91,11 @@ if [ "$NO_NODE" -eq 0 ] && [ "$NODE_MAJOR" -ge 18 ]; then
   [ "$NO_CLAUDE_MD" -eq 1 ] && set -- "$@" --no-claude-md
   [ "$COPY_SKILL" -eq 1 ] && set -- "$@" --copy-skill
   [ "$AUTO_HOOKS" -eq 1 ] && set -- "$@" --auto-hooks
-  [ "$AUTO_MCP" -eq 1 ] && set -- "$@" --auto-mcp
+  if [ -n "$MCP_MODE" ]; then
+    set -- "$@" --mcp "$MCP_MODE"
+  elif [ "$AUTO_MCP" -eq 1 ]; then
+    set -- "$@" --auto-mcp
+  fi
   [ "$LOCAL_STATE" -eq 1 ] && set -- "$@" --local-state
   [ "$ZERO_FOOTPRINT" -eq 1 ] && set -- "$@" --zero-footprint
   for arg in $EXTRA_ARGS; do

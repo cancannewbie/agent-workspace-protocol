@@ -1,9 +1,12 @@
-param(
+﻿param(
   [string]$Repo,
   [string]$Ref,
   [string]$Target,
   [string]$ProjectId,
   [string]$Adapters = 'auto',
+  [string]$Mode,
+  [switch]$Yes,
+  [switch]$NonInteractive,
   [switch]$NoGlobal,
   [switch]$Vendor,
   [switch]$CopySkill,
@@ -38,6 +41,45 @@ $useNoAutopilot = $NoAutopilot -or ($env:AWP_NO_AUTOPILOT -eq '1')
 $useNoClaudeMd = $NoClaudeMd -or ($env:AWP_NO_CLAUDE_MD -eq '1')
 $useNoNode = $NoNode -or ($env:AWP_NO_NODE -eq '1')
 
+$explicitMode = if ($Mode) { $Mode } elseif ($env:AWP_MODE) { $env:AWP_MODE } else { $null }
+$hasExplicitOption = $explicitMode -or $Vendor -or $CopySkill -or $ZeroFootprint -or $ProjectHooks -or $ProjectMcp -or $LocalState -or ($env:AWP_VENDOR -eq '1') -or ($env:AWP_COPY_SKILL -eq '1') -or ($env:AWP_ZERO_FOOTPRINT -eq '1')
+$skipInteractive = $Yes -or $NonInteractive -or ($env:AWP_YES -eq '1') -or ($env:AWP_NON_INTERACTIVE -eq '1') -or ($env:CI -eq 'true') -or ($env:CI -eq '1')
+
+$isInteractive = $false
+try {
+  $isInteractive = [Environment]::UserInteractive -and (-not [Console]::IsInputRedirected)
+} catch {
+  $isInteractive = $false
+}
+
+$selectedMode = if ($explicitMode) { $explicitMode.Trim() } else { '1' }
+if ((-not $hasExplicitOption) -and (-not $skipInteractive) -and $isInteractive) {
+  Write-Host ''
+  Write-Host '请选择 AWP 接入方式（直接回车选 1）:' -ForegroundColor Cyan
+  Write-Host '  [1] 无痛瘦宿主 + 用户级 MCP/Hooks（推荐：项目仅留纯文本 .awp/ 与入口，0 代码侵入）'
+  Write-Host '  [2] 个人零 Git 痕迹模式（同 [1]，并通过 .git/info/exclude 隐藏，团队仓 git status 100% 干净）'
+  Write-Host '  [3] 随仓自包含模式（拷贝完整运行时到 .agents/skills/awp/ 并写入项目级相对路径 MCP/Hooks）'
+  $answer = (Read-Host '请输入选项 [1/2/3]').Trim()
+  if ($answer -in @('1', '2', '3')) {
+    $selectedMode = $answer
+  } elseif ($answer -ne '') {
+    Write-Host "[AWP 提示] 未识别选项 '$answer'，将使用默认选项 [1]。" -ForegroundColor Yellow
+    $selectedMode = '1'
+  }
+}
+
+$projectMcpMode = $null
+if ($selectedMode -eq '2') {
+  $useZeroFootprint = $true
+} elseif ($selectedMode -eq '3') {
+  $useCopySkill = $true
+  $useProjectHooks = $true
+  $useProjectMcp = $true
+  $useUserHooks = $false
+  $useUserMcp = $false
+  $projectMcpMode = 'all'
+}
+
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 } catch {
@@ -46,6 +88,7 @@ try {
 
 $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("awp-remote-init-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+$prevSuppressHint = $env:AWP_SUPPRESS_MCP_HINT
 
 try {
   $zipUrl = "https://codeload.github.com/$effectiveRepo/zip/$effectiveRef"
@@ -81,14 +124,16 @@ try {
     }
   }
 
-  # 2. Initialize thin pure-text host workspace
+  # 2. Initialize host workspace (suppress redundant manual MCP install hint during orchestrated bootstrap)
+  $env:AWP_SUPPRESS_MCP_HINT = '1'
   $innerInit = Join-Path $skillScripts 'init.ps1'
   $psArgs = @{ Target = $effectiveTarget }
   if ($effectiveProjectId) { $psArgs['ProjectId'] = $effectiveProjectId }
   if ($effectiveAdapters -and $effectiveAdapters -ne 'auto') { $psArgs['Adapters'] = $effectiveAdapters }
   if ($useCopySkill) { $psArgs['CopySkill'] = $true }
   if ($useProjectHooks) { $psArgs['AutoHooks'] = $true }
-  if ($useProjectMcp) { $psArgs['AutoMcp'] = $true }
+  if ($projectMcpMode) { $psArgs['McpMode'] = $projectMcpMode }
+  elseif ($useProjectMcp) { $psArgs['AutoMcp'] = $true }
   if ($useLocalState) { $psArgs['LocalState'] = $true }
   if ($useZeroFootprint) { $psArgs['ZeroFootprint'] = $true }
   if ($useNoAutopilot) { $psArgs['NoAutopilot'] = $true }
@@ -115,20 +160,41 @@ try {
         if ($useUserHooks) {
           $hooksJs = Join-Path $skillScripts 'hooks.mjs'
           if (Test-Path -LiteralPath $hooksJs) {
-            try { & node $hooksJs install --scope user --client auto --target $effectiveTarget | Out-Null } catch {}
+            try {
+              $hkRaw = (& node $hooksJs install --scope user --client auto --target $effectiveTarget --json | Out-String)
+              $hkJson = $hkRaw | ConvertFrom-Json
+              if ($hkJson.results -and $hkJson.results.Count -gt 0) {
+                $hkSummary = ($hkJson.results | ForEach-Object { "$($_.client):$($_.status)" }) -join ', '
+                Write-Host "- 用户级 Hooks (user): $hkSummary"
+              }
+            } catch {}
           }
         }
         if ($useUserMcp) {
           $mcpJs = Join-Path $skillScripts 'mcp.mjs'
           if (Test-Path -LiteralPath $mcpJs) {
-            try { & node $mcpJs install --scope user --client auto --target $effectiveTarget | Out-Null } catch {}
+            try {
+              $mcpRaw = (& node $mcpJs install --scope user --client auto --target $effectiveTarget --json | Out-String)
+              $mcpJson = $mcpRaw | ConvertFrom-Json
+              if ($mcpJson.results -and $mcpJson.results.Count -gt 0) {
+                $mcpSummary = ($mcpJson.results | ForEach-Object { "$($_.client):$($_.status)" }) -join ', '
+                Write-Host "- 用户级 MCP (user): $mcpSummary"
+              }
+            } catch {}
           }
         }
       }
     }
   }
+
+  Write-Host "AWP 全部就绪（模式 [$selectedMode]），无需后续手动执行命令，直接与任意智能体对话即可。" -ForegroundColor Green
 }
 finally {
+  if ($null -eq $prevSuppressHint) {
+    Remove-Item Env:AWP_SUPPRESS_MCP_HINT -ErrorAction SilentlyContinue
+  } else {
+    $env:AWP_SUPPRESS_MCP_HINT = $prevSuppressHint
+  }
   if (Test-Path -LiteralPath $tmpDir) {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
   }

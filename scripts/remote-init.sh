@@ -6,23 +6,46 @@ REF="${AWP_REF:-main}"
 TARGET_ARG="${AWP_TARGET:-$(pwd)}"
 PROJECT_ID="${AWP_PROJECT_ID:-}"
 ADAPTERS_ARG="${AWP_ADAPTERS:-auto}"
+MODE_ARG="${AWP_MODE:-}"
+HAS_EXPLICIT_OPTION=0
+[ -n "$MODE_ARG" ] && HAS_EXPLICIT_OPTION=1
+SKIP_INTERACTIVE=0
+[ "${AWP_YES:-0}" = "1" ] && SKIP_INTERACTIVE=1
+[ "${AWP_NON_INTERACTIVE:-0}" = "1" ] && SKIP_INTERACTIVE=1
+[ "${CI:-}" = "true" ] || [ "${CI:-}" = "1" ] && SKIP_INTERACTIVE=1
+
 INSTALL_GLOBAL=1
 [ "${AWP_NO_GLOBAL:-0}" = "1" ] && INSTALL_GLOBAL=0
 COPY_SKILL=0
-[ "${AWP_VENDOR:-0}" = "1" ] && COPY_SKILL=1
-[ "${AWP_COPY_SKILL:-0}" = "1" ] && COPY_SKILL=1
+if [ "${AWP_VENDOR:-0}" = "1" ] || [ "${AWP_COPY_SKILL:-0}" = "1" ]; then
+  COPY_SKILL=1
+  HAS_EXPLICIT_OPTION=1
+fi
 PROJECT_HOOKS=0
-[ "${AWP_PROJECT_HOOKS:-0}" = "1" ] && PROJECT_HOOKS=1
+if [ "${AWP_PROJECT_HOOKS:-0}" = "1" ]; then
+  PROJECT_HOOKS=1
+  HAS_EXPLICIT_OPTION=1
+fi
 PROJECT_MCP=0
-[ "${AWP_PROJECT_MCP:-0}" = "1" ] && PROJECT_MCP=1
+if [ "${AWP_PROJECT_MCP:-0}" = "1" ]; then
+  PROJECT_MCP=1
+  HAS_EXPLICIT_OPTION=1
+fi
+PROJECT_MCP_MODE=""
 USER_HOOKS=1
 [ "${AWP_NO_HOOKS:-0}" = "1" ] && USER_HOOKS=0
 USER_MCP=1
 [ "${AWP_NO_MCP:-0}" = "1" ] && USER_MCP=0
 LOCAL_STATE=0
-[ "${AWP_LOCAL_STATE:-0}" = "1" ] && LOCAL_STATE=1
+if [ "${AWP_LOCAL_STATE:-0}" = "1" ]; then
+  LOCAL_STATE=1
+  HAS_EXPLICIT_OPTION=1
+fi
 ZERO_FOOTPRINT=0
-[ "${AWP_ZERO_FOOTPRINT:-0}" = "1" ] && ZERO_FOOTPRINT=1
+if [ "${AWP_ZERO_FOOTPRINT:-0}" = "1" ]; then
+  ZERO_FOOTPRINT=1
+  HAS_EXPLICIT_OPTION=1
+fi
 NO_AUTOPILOT=0
 NO_CLAUDE_MD=0
 NO_NODE=0
@@ -39,17 +62,20 @@ while [ "$#" -gt 0 ]; do
     --project-id=*) PROJECT_ID="${1#--project-id=}" ;;
     --adapters) shift; ADAPTERS_ARG="$1" ;;
     --adapters=*) ADAPTERS_ARG="${1#--adapters=}" ;;
+    --mode) shift; MODE_ARG="$1"; HAS_EXPLICIT_OPTION=1 ;;
+    --mode=*) MODE_ARG="${1#--mode=}"; HAS_EXPLICIT_OPTION=1 ;;
+    --yes|-y|--non-interactive) SKIP_INTERACTIVE=1 ;;
     --no-global) INSTALL_GLOBAL=0 ;;
-    --vendor|--copy-skill) COPY_SKILL=1 ;;
+    --vendor|--copy-skill) COPY_SKILL=1; HAS_EXPLICIT_OPTION=1 ;;
     --no-copy-skill) COPY_SKILL=0 ;;
-    --project-hooks) PROJECT_HOOKS=1; USER_HOOKS=0 ;;
-    --auto-hooks) PROJECT_HOOKS=1 ;;
+    --project-hooks) PROJECT_HOOKS=1; USER_HOOKS=0; HAS_EXPLICIT_OPTION=1 ;;
+    --auto-hooks) PROJECT_HOOKS=1; HAS_EXPLICIT_OPTION=1 ;;
     --no-hooks) PROJECT_HOOKS=0; USER_HOOKS=0 ;;
-    --project-mcp) PROJECT_MCP=1; USER_MCP=0 ;;
-    --auto-mcp) PROJECT_MCP=1 ;;
+    --project-mcp) PROJECT_MCP=1; USER_MCP=0; HAS_EXPLICIT_OPTION=1 ;;
+    --auto-mcp) PROJECT_MCP=1; HAS_EXPLICIT_OPTION=1 ;;
     --no-mcp) PROJECT_MCP=0; USER_MCP=0 ;;
-    --local-state) LOCAL_STATE=1 ;;
-    --zero-footprint|--stealth) ZERO_FOOTPRINT=1 ;;
+    --local-state) LOCAL_STATE=1; HAS_EXPLICIT_OPTION=1 ;;
+    --zero-footprint|--stealth) ZERO_FOOTPRINT=1; HAS_EXPLICIT_OPTION=1 ;;
     --no-autopilot) NO_AUTOPILOT=1 ;;
     --no-claude-md) NO_CLAUDE_MD=1 ;;
     --no-node) NO_NODE=1 ;;
@@ -57,12 +83,15 @@ while [ "$#" -gt 0 ]; do
       cat <<'EOF'
 Usage: curl -fsSL https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-init.sh | sh [-s -- OPTIONS]
 
-Default mode (thin host + fat global):
-  1. Installs/syncs AWP runtime into ~/.agents/skills/awp and detected global client skill dirs.
-  2. Initializes minimal pure-text .awp/ + AGENTS.md (+ thin CLAUDE.md) in the target project without polluting it with JS runtime files.
-  3. Registers user-level MCP & Hooks (--scope user) when Node.js >= 18 is available.
+Interactive mode (default when running in a terminal without explicit mode flags):
+  [1] 无痛瘦宿主 + 用户级 MCP/Hooks（推荐：项目仅留纯文本 .awp/ 与入口，0 代码侵入）
+  [2] 个人零 Git 痕迹模式（同 [1]，并通过 .git/info/exclude 隐藏，团队仓 git status 100% 干净）
+  [3] 随仓自包含模式（拷贝完整运行时到 .agents/skills/awp/ 并写入项目级相对路径 MCP/Hooks）
 
 Options:
+  --mode 1|2|3            Pre-select mode without prompting (or set AWP_MODE=1|2|3)
+  -y, --yes               Non-interactive mode (accept defaults without prompting)
+  --non-interactive       Same as --yes
   --repo OWNER/REPO       GitHub repository (default: cancannewbie/agent-workspace-protocol)
   --ref REF               Git branch or tag (default: main)
   --target DIR            Target project directory (default: current working directory)
@@ -86,6 +115,40 @@ EOF
   esac
   shift
 done
+
+SELECTED_MODE="${MODE_ARG:-1}"
+if [ "$HAS_EXPLICIT_OPTION" -eq 0 ] && [ "$SKIP_INTERACTIVE" -eq 0 ] && [ -t 1 ] && [ -r /dev/tty ]; then
+  printf '\n请选择 AWP 接入方式（直接回车选 1）:\n'
+  printf '  [1] 无痛瘦宿主 + 用户级 MCP/Hooks（推荐：项目仅留纯文本 .awp/ 与入口，0 代码侵入）\n'
+  printf '  [2] 个人零 Git 痕迹模式（同 [1]，并通过 .git/info/exclude 隐藏，团队仓 git status 100%% 干净）\n'
+  printf '  [3] 随仓自包含模式（拷贝完整运行时到 .agents/skills/awp/ 并写入项目级相对路径 MCP/Hooks）\n'
+  printf '请输入选项 [1/2/3]: '
+  ANSWER=""
+  if IFS= read -r ANSWER </dev/tty; then
+    case "$ANSWER" in
+      1|2|3) SELECTED_MODE="$ANSWER" ;;
+      '') SELECTED_MODE="1" ;;
+      *)
+        printf '[AWP 提示] 未识别选项 "%s"，将使用默认选项 [1]。\n' "$ANSWER"
+        SELECTED_MODE="1"
+        ;;
+    esac
+  fi
+fi
+
+case "$SELECTED_MODE" in
+  2)
+    ZERO_FOOTPRINT=1
+    ;;
+  3)
+    COPY_SKILL=1
+    PROJECT_HOOKS=1
+    PROJECT_MCP=1
+    USER_HOOKS=0
+    USER_MCP=0
+    PROJECT_MCP_MODE="all"
+    ;;
+esac
 
 TMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t awp-remote-init)
 cleanup() {
@@ -129,20 +192,24 @@ if [ "$INSTALL_GLOBAL" -eq 1 ] && [ -f "$SKILL_SCRIPTS/install.sh" ]; then
   fi
 fi
 
-# 2. Initialize thin pure-text host workspace
+# 2. Initialize host workspace (suppress redundant manual MCP install hint during orchestrated bootstrap)
 set -- --target "$TARGET_ARG"
 [ -n "$PROJECT_ID" ] && set -- "$@" --project-id "$PROJECT_ID"
 [ "$ADAPTERS_ARG" != "auto" ] && set -- "$@" --adapters "$ADAPTERS_ARG"
 [ "$COPY_SKILL" -eq 1 ] && set -- "$@" --copy-skill
 [ "$PROJECT_HOOKS" -eq 1 ] && set -- "$@" --auto-hooks
-[ "$PROJECT_MCP" -eq 1 ] && set -- "$@" --auto-mcp
+if [ -n "$PROJECT_MCP_MODE" ]; then
+  set -- "$@" --mcp "$PROJECT_MCP_MODE"
+elif [ "$PROJECT_MCP" -eq 1 ]; then
+  set -- "$@" --auto-mcp
+fi
 [ "$LOCAL_STATE" -eq 1 ] && set -- "$@" --local-state
 [ "$ZERO_FOOTPRINT" -eq 1 ] && set -- "$@" --zero-footprint
 [ "$NO_AUTOPILOT" -eq 1 ] && set -- "$@" --no-autopilot
 [ "$NO_CLAUDE_MD" -eq 1 ] && set -- "$@" --no-claude-md
 [ "$NO_NODE" -eq 1 ] && set -- "$@" --no-node
 
-sh "$SKILL_SCRIPTS/init.sh" "$@"
+AWP_SUPPRESS_MCP_HINT=1 sh "$SKILL_SCRIPTS/init.sh" "$@"
 
 # 3. Register user-level MCP & Hooks (zero host-repo pollution) when Node.js >= 18
 if [ "$NO_NODE" -eq 0 ] && command -v node >/dev/null 2>&1; then
@@ -152,10 +219,12 @@ if [ "$NO_NODE" -eq 0 ] && command -v node >/dev/null 2>&1; then
   esac
   if [ "$NODE_MAJOR" -ge 18 ]; then
     if [ "$USER_HOOKS" -eq 1 ] && [ "$PROJECT_HOOKS" -eq 0 ] && [ -f "$SKILL_SCRIPTS/hooks.mjs" ]; then
-      node "$SKILL_SCRIPTS/hooks.mjs" install --scope user --client auto --target "$TARGET_ARG" >/dev/null 2>&1 || true
+      node "$SKILL_SCRIPTS/hooks.mjs" install --scope user --client auto --target "$TARGET_ARG" 2>/dev/null || true
     fi
     if [ "$USER_MCP" -eq 1 ] && [ "$PROJECT_MCP" -eq 0 ] && [ -f "$SKILL_SCRIPTS/mcp.mjs" ]; then
-      node "$SKILL_SCRIPTS/mcp.mjs" install --scope user --client auto --target "$TARGET_ARG" >/dev/null 2>&1 || true
+      node "$SKILL_SCRIPTS/mcp.mjs" install --scope user --client auto --target "$TARGET_ARG" 2>/dev/null || true
     fi
   fi
 fi
+
+echo "AWP 全部就绪（模式 [$SELECTED_MODE]），无需后续手动执行命令，直接与任意智能体对话即可。"

@@ -23,11 +23,10 @@
 
 ### 默认行为（瘦宿主 · 胖全局 · 零侵入）
 
-- **已安装 Node.js >= 18**：一条命令自动完成：
-  1. 将完整运行时与技能同步到本机全局 `~/.agents/skills/awp/`（以及检测到的客户端全局技能目录），**不向业务仓库塞入上万行 JS 代码**（如需随仓自包含可显式加 `--vendor` / `-Vendor`）；
-  2. 在项目内仅初始化纯文本 `.awp/` 与根目录 `AGENTS.md`（默认 `"autopilot": true`）及多客户端薄指针（`CLAUDE.md`，检测到 `.cursor/` / `.github/` 时按需补齐）；
-  3. 在**用户级（`--scope user`）**为检测到的本机客户端无损挂载生命周期 Hooks 与 `awp-mcp`（遇到含注释的 JSONC 自动安全跳过，**绝不向业务仓库写入本机绝对路径或冗余 `.mcp.json`**；无 `.awp/` 的非 AWP 项目自动静默放行）。
-  4. 个人在团队存量仓库静默使用时，可加 `--zero-footprint` / `-ZeroFootprint`，通过 `.git/info/exclude` 隐藏 `.awp/` 与新建入口，保证 `git status` 100% 干净。
+- **已安装 Node.js >= 18**：一条命令**交互式单步选单**全部到位（直接回车默认 `[1]`；CI/自动化传 `--yes` / `-Yes` 或 `--mode 1|2|3` 跳过交互）：
+  - **`[1]` 无痛瘦宿主 + 用户级 MCP/Hooks（默认推荐）**：同步全局运行时到 `~/.agents/skills/awp/`、项目内仅留纯文本 `.awp/` 与入口、并在用户级注册 MCP 与 Hooks（0 代码侵入、0 绝对路径泄漏、遇 JSONC 自动跳过）；
+  - **`[2]` 个人零 Git 痕迹模式**：同 `[1]`，并自动把 `.awp/` 与新建入口写入 `.git/info/exclude`，团队仓 `git status` 100% 干净；
+  - **`[3]` 随仓自包含模式**：把完整运行时拷入 `.agents/skills/awp/` 并自动写入项目级便携相对路径 MCP/Hooks，**无需任何后续手动命令**。
 - **未安装 Node.js（或版本 < 18）**：自动输出 **Node.js 官方 LTS 版本（`https://nodejs.org/`）** 安装指引，同时以零依赖纯脚本完成基础工作区初始化（装好官方 LTS 后重跑同一条命令即自动无损升级补齐全部 `v1.3.0` 能力）。
 
 > 已有 Node.js >= 18 时也可用 `npx --yes github:cancannewbie/agent-workspace-protocol init`（加 `--zero-footprint` 个人零痕迹，或 `--copy-skill --auto-hooks --auto-mcp` 随仓分发）；想暂停自动托管直接把 `.awp/workspace.json` 的 `"autopilot"` 设为 `false` 或运行 `awp autopilot off`。

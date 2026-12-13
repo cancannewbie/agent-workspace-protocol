@@ -701,9 +701,14 @@ function main() {
       console.log(
         `- 项目级 MCP (${report.mcp.mode}): 新增 [${report.mcp.installed.join(", ") || "无"}], 更新 [${report.mcp.updated.join(", ") || "无"}], 已有保留 [${report.mcp.kept.join(", ") || "无"}]（重进项目开对话将自动拉起 awp-mcp）`,
       );
-    } else if (report.mcpScript) {
+    } else if (report.mcpScript && process.env.AWP_SUPPRESS_MCP_HINT !== "1" && !opts["no-mcp-hint"]) {
       console.log(
         `- 就绪提示: 已内置零依赖 CLI/MCP，可运行 \`node .agents/skills/awp/scripts/cli.mjs mcp install --target .\` 写入项目级 MCP 配置。`,
+      );
+    }
+    if (report.zeroFootprint) {
+      console.log(
+        `- 零 Git 痕迹 (--zero-footprint): 已通过 .git/info/exclude 排除 [${report.zeroFootprintExcluded.join(", ") || ".awp/"}]`,
       );
     }
   }
