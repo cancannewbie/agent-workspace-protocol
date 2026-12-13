@@ -9,7 +9,9 @@ import {
   lstatSafe,
   parseArgs,
   readFileBufferChecked,
+  readJsonFileSafe,
   readJsonl,
+  resolveAwpHome,
   writeUtf8NoBom,
 } from "./_shared.mjs";
 import { buildContextData } from "./context.mjs";
@@ -24,7 +26,13 @@ function isAwpHookCommand(cmd) {
   return typeof cmd === "string" && cmd.includes("hooks.mjs") && cmd.includes(" run ");
 }
 
-function resolveTargetHooksScript(targetRoot, { relative = true } = {}) {
+function resolveTargetHooksScript(targetRoot, { relative = true, scope = "project", homeDir = null } = {}) {
+  if (scope === "user") {
+    const globalScript = path.join(resolveAwpHome(homeDir), ".agents", "skills", "awp", "scripts", "hooks.mjs");
+    const globalStat = lstatSafe(globalScript);
+    const chosen = globalStat && !globalStat.isSymbolicLink() && globalStat.isFile() ? globalScript : SELF_POSIX;
+    return chosen.split(path.sep).join("/");
+  }
   const localScript = path.join(path.resolve(targetRoot), ".agents", "skills", "awp", "scripts", "hooks.mjs");
   const stat = lstatSafe(localScript);
   if (stat && !stat.isSymbolicLink() && stat.isFile() && relative) {
@@ -37,19 +45,33 @@ function buildHookCommand(phase, scriptArg) {
   return `node "${scriptArg}" run ${phase} --target .`;
 }
 
-function readJsonSafe(filePath, defaultValue) {
-  if (!fs.existsSync(filePath)) return defaultValue;
-  return JSON.parse(readFileBufferChecked(filePath).text);
+function getUserClaudeDir(homeDir = null) {
+  if (process.env.CLAUDE_CONFIG_DIR && process.env.CLAUDE_CONFIG_DIR.trim()) {
+    return path.resolve(process.env.CLAUDE_CONFIG_DIR.trim());
+  }
+  return path.join(resolveAwpHome(homeDir), ".claude");
 }
 
-function manageClaudeHooks(targetRoot, mode, scriptArg) {
-  const settingsPath = path.join(targetRoot, ".claude", "settings.json");
-  const exists = fs.existsSync(settingsPath);
+function manageClaudeHooks(targetRoot, mode, scriptArg, { scope = "project", homeDir = null } = {}) {
+  const settingsPath =
+    scope === "user"
+      ? path.join(getUserClaudeDir(homeDir), "settings.json")
+      : path.join(targetRoot, ".claude", "settings.json");
+  const parsed = readJsonFileSafe(settingsPath, {});
+  if (!parsed.ok) {
+    return {
+      client: "claude",
+      path: settingsPath,
+      status: parsed.reason === "invalid-or-jsonc" ? "skipped-jsonc" : "skipped",
+      reason: parsed.reason,
+    };
+  }
+  const exists = parsed.exists;
   const events = ["SessionStart", "Stop", "PreCompact", "PreToolUse"];
 
   if (mode === "status") {
     if (!exists) return { client: "claude", path: settingsPath, status: "not-installed" };
-    const cfg = readJsonSafe(settingsPath, {});
+    const cfg = parsed.data;
     const hits = events.map((ev) => {
       const arr = Array.isArray(cfg?.hooks?.[ev]) ? cfg.hooks[ev] : [];
       return arr.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isAwpHookCommand(h?.command)));
@@ -62,7 +84,7 @@ function manageClaudeHooks(targetRoot, mode, scriptArg) {
     };
   }
 
-  const cfg = readJsonSafe(settingsPath, {});
+  const cfg = parsed.data;
   if (!cfg.hooks || typeof cfg.hooks !== "object") cfg.hooks = {};
 
   const stripAwpGroups = (arr) =>
@@ -111,13 +133,25 @@ function manageClaudeHooks(targetRoot, mode, scriptArg) {
   return { client: "claude", path: settingsPath, status: "installed", script: scriptArg };
 }
 
-function manageCursorHooks(targetRoot, mode, scriptArg) {
-  const hooksPath = path.join(targetRoot, ".cursor", "hooks.json");
-  const exists = fs.existsSync(hooksPath);
+function manageCursorHooks(targetRoot, mode, scriptArg, { scope = "project", homeDir = null } = {}) {
+  const hooksPath =
+    scope === "user"
+      ? path.join(resolveAwpHome(homeDir), ".cursor", "hooks.json")
+      : path.join(targetRoot, ".cursor", "hooks.json");
+  const parsed = readJsonFileSafe(hooksPath, { version: 1, hooks: {} });
+  if (!parsed.ok) {
+    return {
+      client: "cursor",
+      path: hooksPath,
+      status: parsed.reason === "invalid-or-jsonc" ? "skipped-jsonc" : "skipped",
+      reason: parsed.reason,
+    };
+  }
+  const exists = parsed.exists;
 
   if (mode === "status") {
     if (!exists) return { client: "cursor", path: hooksPath, status: "not-installed" };
-    const cfg = readJsonSafe(hooksPath, {});
+    const cfg = parsed.data;
     const ss = Array.isArray(cfg?.hooks?.sessionStart) ? cfg.hooks.sessionStart : [];
     const st = Array.isArray(cfg?.hooks?.stop) ? cfg.hooks.stop : [];
     const hasStart = ss.some((h) => isAwpHookCommand(h?.command));
@@ -129,7 +163,7 @@ function manageCursorHooks(targetRoot, mode, scriptArg) {
     };
   }
 
-  const cfg = readJsonSafe(hooksPath, { version: 1, hooks: {} });
+  const cfg = parsed.data;
   if (!cfg.version) cfg.version = 1;
   if (!cfg.hooks || typeof cfg.hooks !== "object") cfg.hooks = {};
 
@@ -259,13 +293,18 @@ function runPreToolCheck(targetRoot, opts) {
     targetCmd = ti.command || ti.cmd || null;
   }
 
-  // 1. Check safetyGates in workspace.json for shell commands
+  let guardMode = "enforce";
+  let safetyGates = [];
+  const wsParsed = readJsonFileSafe(path.join(targetRoot, ".awp", "workspace.json"), {});
+  if (wsParsed.ok && wsParsed.data) {
+    if (wsParsed.data.guardMode === "advisory") guardMode = "advisory";
+    if (Array.isArray(wsParsed.data.safetyGates)) safetyGates = wsParsed.data.safetyGates;
+  }
+
+  // 1. Check safetyGates in workspace.json for shell commands (always enforced)
   if (targetCmd) {
-    const wsPath = path.join(targetRoot, ".awp", "workspace.json");
-    const ws = JSON.parse(readFileBufferChecked(wsPath).text);
-    const gates = Array.isArray(ws.safetyGates) ? ws.safetyGates : [];
     const cmdLower = String(targetCmd).toLowerCase();
-    for (const gate of gates) {
+    for (const gate of safetyGates) {
       const g = String(gate || "").trim();
       if (!g) continue;
       if (cmdLower.includes(g.toLowerCase())) {
@@ -295,6 +334,8 @@ function runPreToolCheck(targetRoot, opts) {
     }
   }
 
+  const advisoryWarnings = [];
+
   // 2. Check active step filesWhitelist for file edits
   if (targetFile) {
     const rel = normalizeRelTarget(targetRoot, targetFile);
@@ -312,7 +353,7 @@ function runPreToolCheck(targetRoot, opts) {
         if (activeStep && Array.isArray(activeStep.filesWhitelist) && activeStep.filesWhitelist.length > 0) {
           if (!isFileAllowed(rel, activeStep.filesWhitelist)) {
             appendJournal(targetRoot, {
-              type: "hook.pre_tool_blocked",
+              type: guardMode === "advisory" ? "hook.pre_tool_advisory" : "hook.pre_tool_blocked",
               taskId: state.taskId,
               stepId: activeStep.id,
               file: rel,
@@ -327,15 +368,24 @@ function runPreToolCheck(targetRoot, opts) {
             } catch {
               // Silent
             }
-            return {
-              ok: false,
-              phase: "pre-tool",
-              allowed: false,
-              reason: "whitelist-violation",
-              stepId: activeStep.id,
-              file: rel,
-              whitelist: activeStep.filesWhitelist,
-            };
+            if (guardMode === "advisory") {
+              advisoryWarnings.push({
+                reason: "whitelist-violation",
+                stepId: activeStep.id,
+                file: rel,
+                whitelist: activeStep.filesWhitelist,
+              });
+            } else {
+              return {
+                ok: false,
+                phase: "pre-tool",
+                allowed: false,
+                reason: "whitelist-violation",
+                stepId: activeStep.id,
+                file: rel,
+                whitelist: activeStep.filesWhitelist,
+              };
+            }
           }
         }
       }
@@ -356,25 +406,37 @@ function runPreToolCheck(targetRoot, opts) {
         acked = hasActiveAck(targetRoot, rel, { taskId: state?.taskId || null, now: opts.now || null });
         if (!acked) {
           appendJournal(targetRoot, {
-            type: "hook.evolution_guard_blocked",
+            type: guardMode === "advisory" ? "hook.evolution_guard_advisory" : "hook.evolution_guard_blocked",
             file: rel,
             riskScore: risk.score,
             matchedScope: risk.matchedScope,
           });
-          return {
-            ok: false,
-            phase: "pre-tool",
-            allowed: false,
-            reason: "evolution-boundary-guard",
-            file: rel,
-            riskScore: risk.score,
-            riskLevel: "L2",
-            matchedScope: risk.matchedScope,
-            reasons: risk.reasons,
-            hint: `该路径风险分达 ${risk.score} (${risk.matchedScope})，请先向用户确认改动范围并运行 awp evolve ack --scope ${risk.matchedScope}`,
-          };
+          if (guardMode === "advisory") {
+            advisoryWarnings.push({
+              reason: "evolution-boundary-guard",
+              file: rel,
+              riskScore: risk.score,
+              riskLevel: "L2",
+              matchedScope: risk.matchedScope,
+              hint: `该路径风险分达 ${risk.score} (${risk.matchedScope})，建议确认或运行 awp evolve ack --scope ${risk.matchedScope}`,
+            });
+          } else {
+            return {
+              ok: false,
+              phase: "pre-tool",
+              allowed: false,
+              reason: "evolution-boundary-guard",
+              file: rel,
+              riskScore: risk.score,
+              riskLevel: "L2",
+              matchedScope: risk.matchedScope,
+              reasons: risk.reasons,
+              hint: `该路径风险分达 ${risk.score} (${risk.matchedScope})，请先向用户确认改动范围并运行 awp evolve ack --scope ${risk.matchedScope}`,
+            };
+          }
+        } else {
+          riskLevel = "L2-acked";
         }
-        riskLevel = "L2-acked";
       } else if (risk.level === "L1") {
         let checkpointId = null;
         if (fs.existsSync(path.join(targetRoot, ".git"))) {
@@ -406,6 +468,10 @@ function runPreToolCheck(targetRoot, opts) {
     ok: true,
     phase: "pre-tool",
     allowed: true,
+    guardMode,
+    advisory: advisoryWarnings.length > 0,
+    advisoryReason: advisoryWarnings[0]?.reason || null,
+    advisoryWarnings,
     riskLevel,
     ackedBy: acked ? acked.id : null,
     caution,
@@ -583,20 +649,34 @@ function runHookPhase(targetRoot, phase, opts = {}) {
   throw new Error(`未知 hook 阶段 "${phase}"（可选: session-start | stop | post-tool | pre-compact | pre-tool）`);
 }
 
-function selectClients(rawClient) {
-  const c = String(rawClient || "all").trim().toLowerCase();
+function selectClients(rawClient, scope = "project", targetRoot = null, homeDir = null) {
+  const c = String(rawClient || (scope === "user" ? "auto" : "all")).trim().toLowerCase();
+  if (c === "none") return [];
   if (c === "all") return ["claude", "cursor"];
+  if (c === "auto") {
+    const baseClaude = scope === "user" ? getUserClaudeDir(homeDir) : path.join(path.resolve(targetRoot || process.cwd()), ".claude");
+    const baseCursor =
+      scope === "user"
+        ? path.join(resolveAwpHome(homeDir), ".cursor")
+        : path.join(path.resolve(targetRoot || process.cwd()), ".cursor");
+    const out = [];
+    const claudeStat = lstatSafe(baseClaude);
+    if (claudeStat && claudeStat.isDirectory() && !claudeStat.isSymbolicLink()) out.push("claude");
+    const cursorStat = lstatSafe(baseCursor);
+    if (cursorStat && cursorStat.isDirectory() && !cursorStat.isSymbolicLink()) out.push("cursor");
+    return out;
+  }
   if (c === "claude" || c === "cursor") return [c];
-  throw new Error(`未知 hook 客户端 "${c}"（可选: claude | cursor | all）`);
+  throw new Error(`未知 hook 客户端 "${c}"（可选: claude | cursor | auto | all | none）`);
 }
 
 function printHelp() {
   console.log(`AWP 客户端生命周期 Hooks 管理器 (awp hooks)
 
 用法:
-  awp hooks install   [--client claude|cursor|all] [--target DIR] [--json]
-  awp hooks status    [--client claude|cursor|all] [--target DIR] [--json]
-  awp hooks uninstall [--client claude|cursor|all] [--target DIR] [--json]
+  awp hooks install   [--client claude|cursor|auto|all] [--scope project|user] [--home DIR] [--target DIR] [--json]
+  awp hooks status    [--client claude|cursor|auto|all] [--scope project|user] [--home DIR] [--target DIR] [--json]
+  awp hooks uninstall [--client claude|cursor|auto|all] [--scope project|user] [--home DIR] [--target DIR] [--json]
   awp hooks run       <session-start|stop|post-tool|pre-compact|pre-tool> [--file PATH] [--cmd CMD] [--target DIR] [--json]`);
 }
 
@@ -608,8 +688,10 @@ function main() {
     return;
   }
 
-  const { opts, positional } = parseArgs(args.slice(1), new Set(["target", "client", "file", "cmd", "home", "now"]));
+  const { opts, positional } = parseArgs(args.slice(1), new Set(["target", "client", "scope", "file", "cmd", "home", "now"]));
   const targetRoot = path.resolve(opts.target || process.cwd());
+  const scope = String(opts.scope || "project").trim().toLowerCase() === "user" ? "user" : "project";
+  const homeDir = opts.home || null;
 
   try {
     if (sub === "run") {
@@ -641,17 +723,17 @@ function main() {
     }
 
     if (sub === "install" || sub === "status" || sub === "uninstall") {
-      const clients = selectClients(opts.client);
-      const scriptArg = resolveTargetHooksScript(targetRoot, { relative: true });
+      const clients = selectClients(opts.client, scope, targetRoot, homeDir);
+      const scriptArg = resolveTargetHooksScript(targetRoot, { relative: true, scope, homeDir });
       const results = [];
       for (const c of clients) {
-        if (c === "claude") results.push(manageClaudeHooks(targetRoot, sub, scriptArg));
-        if (c === "cursor") results.push(manageCursorHooks(targetRoot, sub, scriptArg));
+        if (c === "claude") results.push(manageClaudeHooks(targetRoot, sub, scriptArg, { scope, homeDir }));
+        if (c === "cursor") results.push(manageCursorHooks(targetRoot, sub, scriptArg, { scope, homeDir }));
       }
       if (opts.json) {
-        console.log(JSON.stringify({ ok: true, action: sub, target: targetRoot, script: scriptArg, results }, null, 2));
+        console.log(JSON.stringify({ ok: true, action: sub, scope, target: targetRoot, script: scriptArg, results }, null, 2));
       } else {
-        console.log(`AWP Hooks ${sub} (${targetRoot}):`);
+        console.log(`AWP Hooks ${sub} (scope=${scope}, target=${targetRoot}):`);
         for (const r of results) {
           console.log(`- [${r.client}] ${r.status} -> ${r.path}`);
         }

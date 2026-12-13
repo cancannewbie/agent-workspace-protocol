@@ -108,6 +108,12 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
         reason: `workspace.json localState 必须为 "tracked" 或 "local-only"，已进入只读排查。`,
       };
     }
+    if (parsed.guardMode !== undefined && parsed.guardMode !== "enforce" && parsed.guardMode !== "advisory") {
+      return {
+        ok: false,
+        reason: `workspace.json guardMode 必须为 "enforce" 或 "advisory"，已进入只读排查。`,
+      };
+    }
     return { ok: true, skipAwpBranch: false, hasExistingWorkspace: true };
   }
   return { ok: true, skipAwpBranch: false, hasExistingWorkspace: false };
@@ -277,9 +283,11 @@ function resolveMcpSelection(mcpOpt, autoMcpFlag) {
 }
 
 function main() {
-  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "project-id", "adapters", "hooks", "mcp"]));
+  const { opts } = parseArgs(process.argv.slice(2), new Set(["target", "project-id", "adapters", "hooks", "mcp", "mcp-scope"]));
   const targetRoot = path.resolve(opts.target || process.cwd());
   const projectId = opts["project-id"] || toProjectId(path.basename(targetRoot));
+  const zeroFootprint = Boolean(opts["zero-footprint"] || opts.stealth);
+  const mcpScope = String(opts["mcp-scope"] || "project").trim().toLowerCase() === "user" ? "user" : "project";
   let selectedAdapters;
   try {
     selectedAdapters = resolveAdapterSelection(opts.adapters, targetRoot, opts);
@@ -312,31 +320,7 @@ function main() {
 
   const pre = checkWorkspacePreconditions(targetRoot, Boolean(opts["adopt-partial"]));
   if (!pre.ok) {
-    // 6c. 可选自动写入项目级 MCP 配置（--auto-mcp / --mcp）
-  if (mcpMode !== "none") {
-    const mcpScript = fs.existsSync(projectMcpPath) ? projectMcpPath : path.join(__dirname, "mcp.mjs");
-    const mcpRes = spawnSync(
-      process.execPath,
-      [mcpScript, "install", "--client", mcpMode, "--target", targetRoot, "--json"],
-      { encoding: "utf8" },
-    );
-    if (mcpRes.status === 0 && mcpRes.stdout) {
-      try {
-        const mcpJson = JSON.parse(mcpRes.stdout);
-        for (const r of mcpJson.results || []) {
-          if (r.status === "installed") report.mcp.installed.push(r.client);
-          else if (r.status === "updated") report.mcp.updated.push(r.client);
-          else report.mcp.kept.push(r.client);
-        }
-      } catch {
-        // Ignore parse error
-      }
-    } else {
-      report.conflicts.push(`MCP 配置安装失败: ${(mcpRes.stderr || mcpRes.stdout || "").trim()}`);
-    }
-  }
-
-  if (opts.json) {
+    if (opts.json) {
       console.log(JSON.stringify({ ok: false, target: targetRoot, readOnlyRefusal: pre.reason }, null, 2));
     } else {
       console.error(`READ_ONLY_STOP: ${pre.reason}`);
@@ -350,6 +334,8 @@ function main() {
     target: targetRoot,
     projectId,
     autopilot: !opts["no-autopilot"],
+    zeroFootprint,
+    zeroFootprintExcluded: [],
     created: [],
     updated: [],
     kept: [],
@@ -622,14 +608,14 @@ function main() {
     }
   }
 
-  // 6c. 可选自动写入项目级 MCP 配置（--auto-mcp / --mcp）
+  // 6c. 可选自动写入 MCP 配置（--auto-mcp / --mcp，默认支持 --mcp-scope）
   if (mcpMode !== "none") {
     const mcpScript = fs.existsSync(projectMcpPath) ? projectMcpPath : path.join(__dirname, "mcp.mjs");
-    const mcpRes = spawnSync(
-      process.execPath,
-      [mcpScript, "install", "--client", mcpMode, "--target", targetRoot, "--json"],
-      { encoding: "utf8" },
-    );
+    const mcpArgs = [mcpScript, "install", "--client", mcpMode, "--scope", mcpScope, "--target", targetRoot, "--json"];
+    if (mcpScope === "project") {
+      mcpArgs.push("--relative");
+    }
+    const mcpRes = spawnSync(process.execPath, mcpArgs, { encoding: "utf8" });
     if (mcpRes.status === 0 && mcpRes.stdout) {
       try {
         const mcpJson = JSON.parse(mcpRes.stdout);
@@ -644,6 +630,27 @@ function main() {
     } else {
       report.conflicts.push(`MCP 配置安装失败: ${(mcpRes.stderr || mcpRes.stdout || "").trim()}`);
     }
+  }
+
+  // 6d. --zero-footprint 个人零 Git 痕迹模式：把 .awp/ 与本次新建的入口文件/目录写入 .git/info/exclude
+  if (zeroFootprint) {
+    const createdSet = new Set(report.created);
+    const extraExcludes = [];
+    if (createdSet.has(".agents/")) {
+      extraExcludes.push(".agents/");
+    } else if (createdSet.has(".agents/skills/")) {
+      extraExcludes.push(".agents/skills/");
+    } else {
+      if (createdSet.has(".agents/skills/.gitkeep")) extraExcludes.push(".agents/skills/.gitkeep");
+      if (createdSet.has(".agents/skills/awp/")) extraExcludes.push(".agents/skills/awp/");
+    }
+    for (const candidate of ["AGENTS.md", "CLAUDE.md", ".cursor/rules/awp.mdc", ".github/copilot-instructions.md"]) {
+      if (createdSet.has(candidate)) {
+        extraExcludes.push(candidate);
+      }
+    }
+    const zRes = ensureGitLocalStateExclude(targetRoot, { zeroFootprint: true, extraPaths: extraExcludes });
+    report.zeroFootprintExcluded = zRes.entries || [];
   }
 
   if (opts.json) {

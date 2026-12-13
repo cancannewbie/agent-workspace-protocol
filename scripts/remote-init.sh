@@ -6,14 +6,23 @@ REF="${AWP_REF:-main}"
 TARGET_ARG="${AWP_TARGET:-$(pwd)}"
 PROJECT_ID="${AWP_PROJECT_ID:-}"
 ADAPTERS_ARG="${AWP_ADAPTERS:-auto}"
-COPY_SKILL=1
-[ "${AWP_NO_COPY_SKILL:-0}" = "1" ] && COPY_SKILL=0
-AUTO_HOOKS=1
-[ "${AWP_NO_HOOKS:-0}" = "1" ] && AUTO_HOOKS=0
-AUTO_MCP=1
-[ "${AWP_NO_MCP:-0}" = "1" ] && AUTO_MCP=0
+INSTALL_GLOBAL=1
+[ "${AWP_NO_GLOBAL:-0}" = "1" ] && INSTALL_GLOBAL=0
+COPY_SKILL=0
+[ "${AWP_VENDOR:-0}" = "1" ] && COPY_SKILL=1
+[ "${AWP_COPY_SKILL:-0}" = "1" ] && COPY_SKILL=1
+PROJECT_HOOKS=0
+[ "${AWP_PROJECT_HOOKS:-0}" = "1" ] && PROJECT_HOOKS=1
+PROJECT_MCP=0
+[ "${AWP_PROJECT_MCP:-0}" = "1" ] && PROJECT_MCP=1
+USER_HOOKS=1
+[ "${AWP_NO_HOOKS:-0}" = "1" ] && USER_HOOKS=0
+USER_MCP=1
+[ "${AWP_NO_MCP:-0}" = "1" ] && USER_MCP=0
 LOCAL_STATE=0
 [ "${AWP_LOCAL_STATE:-0}" = "1" ] && LOCAL_STATE=1
+ZERO_FOOTPRINT=0
+[ "${AWP_ZERO_FOOTPRINT:-0}" = "1" ] && ZERO_FOOTPRINT=1
 NO_AUTOPILOT=0
 NO_CLAUDE_MD=0
 NO_NODE=0
@@ -30,13 +39,17 @@ while [ "$#" -gt 0 ]; do
     --project-id=*) PROJECT_ID="${1#--project-id=}" ;;
     --adapters) shift; ADAPTERS_ARG="$1" ;;
     --adapters=*) ADAPTERS_ARG="${1#--adapters=}" ;;
-    --copy-skill) COPY_SKILL=1 ;;
+    --no-global) INSTALL_GLOBAL=0 ;;
+    --vendor|--copy-skill) COPY_SKILL=1 ;;
     --no-copy-skill) COPY_SKILL=0 ;;
-    --auto-hooks) AUTO_HOOKS=1 ;;
-    --no-hooks) AUTO_HOOKS=0 ;;
-    --auto-mcp) AUTO_MCP=1 ;;
-    --no-mcp) AUTO_MCP=0 ;;
+    --project-hooks) PROJECT_HOOKS=1; USER_HOOKS=0 ;;
+    --auto-hooks) PROJECT_HOOKS=1 ;;
+    --no-hooks) PROJECT_HOOKS=0; USER_HOOKS=0 ;;
+    --project-mcp) PROJECT_MCP=1; USER_MCP=0 ;;
+    --auto-mcp) PROJECT_MCP=1 ;;
+    --no-mcp) PROJECT_MCP=0; USER_MCP=0 ;;
     --local-state) LOCAL_STATE=1 ;;
+    --zero-footprint|--stealth) ZERO_FOOTPRINT=1 ;;
     --no-autopilot) NO_AUTOPILOT=1 ;;
     --no-claude-md) NO_CLAUDE_MD=1 ;;
     --no-node) NO_NODE=1 ;;
@@ -44,19 +57,28 @@ while [ "$#" -gt 0 ]; do
       cat <<'EOF'
 Usage: curl -fsSL https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-init.sh | sh [-s -- OPTIONS]
 
+Default mode (thin host + fat global):
+  1. Installs/syncs AWP runtime into ~/.agents/skills/awp and detected global client skill dirs.
+  2. Initializes minimal pure-text .awp/ + AGENTS.md (+ thin CLAUDE.md) in the target project without polluting it with JS runtime files.
+  3. Registers user-level MCP & Hooks (--scope user) when Node.js >= 18 is available.
+
 Options:
-  --repo OWNER/REPO     GitHub repository (default: cancannewbie/agent-workspace-protocol)
-  --ref REF             Git branch or tag (default: main)
-  --target DIR          Target project directory (default: current working directory)
-  --project-id ID       Explicit projectId
-  --adapters MODE       auto | all | none | claude,cursor,copilot (default: auto)
-  --no-copy-skill       Skip copying .agents/skills/awp into target project
-  --no-hooks            Skip auto-installing hooks for detected .claude/.cursor dirs
-  --no-mcp              Skip auto-installing project MCP configs (.codex/config.toml, .mcp.json)
-  --local-state         Exclude transient state via .git/info/exclude
-  --no-autopilot        Initialize with autopilot disabled
-  --no-claude-md        Skip generating thin CLAUDE.md pointer
-  --no-node             Force pure POSIX shell fallback initializer
+  --repo OWNER/REPO       GitHub repository (default: cancannewbie/agent-workspace-protocol)
+  --ref REF               Git branch or tag (default: main)
+  --target DIR            Target project directory (default: current working directory)
+  --project-id ID         Explicit projectId
+  --adapters MODE         auto | all | none | claude,cursor,copilot (default: auto)
+  --no-global             Skip syncing global skill/runtime to user home
+  --vendor, --copy-skill  Vendor .agents/skills/awp runtime inside the project repo
+  --project-hooks         Write project-level hooks into .claude/.cursor instead of user-level
+  --project-mcp           Write project-level MCP configs using portable relative paths
+  --no-hooks              Skip installing hooks
+  --no-mcp                Skip registering MCP servers
+  --local-state           Exclude transient state via .git/info/exclude
+  --zero-footprint        Exclude .awp/ and newly created entry files via .git/info/exclude
+  --no-autopilot          Initialize with autopilot disabled
+  --no-claude-md          Skip generating thin CLAUDE.md pointer
+  --no-node               Force pure POSIX shell fallback initializer
 EOF
       exit 0
       ;;
@@ -87,24 +109,53 @@ fi
 command -v tar >/dev/null 2>&1 || { echo "ERROR: tar is required." >&2; exit 1; }
 tar -xzf "$ARCHIVE_FILE" -C "$TMP_DIR"
 
-INNER_INIT=""
+EXTRACTED_ROOT=""
 for d in "$TMP_DIR"/*; do
   if [ -f "$d/.agents/skills/awp/scripts/init.sh" ]; then
-    INNER_INIT="$d/.agents/skills/awp/scripts/init.sh"
+    EXTRACTED_ROOT="$d"
     break
   fi
 done
-[ -n "$INNER_INIT" ] || { echo "ERROR: init.sh not found in downloaded archive." >&2; exit 1; }
+[ -n "$EXTRACTED_ROOT" ] || { echo "ERROR: init.sh not found in downloaded archive." >&2; exit 1; }
 
+SKILL_SCRIPTS="$EXTRACTED_ROOT/.agents/skills/awp/scripts"
+
+# 1. Sync fat global runtime unless --no-global
+if [ "$INSTALL_GLOBAL" -eq 1 ] && [ -f "$SKILL_SCRIPTS/install.sh" ]; then
+  if [ "$NO_NODE" -eq 1 ]; then
+    sh "$SKILL_SCRIPTS/install.sh" --no-node --force
+  else
+    sh "$SKILL_SCRIPTS/install.sh" --force
+  fi
+fi
+
+# 2. Initialize thin pure-text host workspace
 set -- --target "$TARGET_ARG"
 [ -n "$PROJECT_ID" ] && set -- "$@" --project-id "$PROJECT_ID"
 [ "$ADAPTERS_ARG" != "auto" ] && set -- "$@" --adapters "$ADAPTERS_ARG"
 [ "$COPY_SKILL" -eq 1 ] && set -- "$@" --copy-skill
-[ "$AUTO_HOOKS" -eq 1 ] && set -- "$@" --auto-hooks
-[ "$AUTO_MCP" -eq 1 ] && set -- "$@" --auto-mcp
+[ "$PROJECT_HOOKS" -eq 1 ] && set -- "$@" --auto-hooks
+[ "$PROJECT_MCP" -eq 1 ] && set -- "$@" --auto-mcp
 [ "$LOCAL_STATE" -eq 1 ] && set -- "$@" --local-state
+[ "$ZERO_FOOTPRINT" -eq 1 ] && set -- "$@" --zero-footprint
 [ "$NO_AUTOPILOT" -eq 1 ] && set -- "$@" --no-autopilot
 [ "$NO_CLAUDE_MD" -eq 1 ] && set -- "$@" --no-claude-md
 [ "$NO_NODE" -eq 1 ] && set -- "$@" --no-node
 
-sh "$INNER_INIT" "$@"
+sh "$SKILL_SCRIPTS/init.sh" "$@"
+
+# 3. Register user-level MCP & Hooks (zero host-repo pollution) when Node.js >= 18
+if [ "$NO_NODE" -eq 0 ] && command -v node >/dev/null 2>&1; then
+  NODE_MAJOR=$(node -v 2>/dev/null | sed 's/^v//; s/\..*//' || echo 0)
+  case "$NODE_MAJOR" in
+    ''|*[!0-9]*) NODE_MAJOR=0 ;;
+  esac
+  if [ "$NODE_MAJOR" -ge 18 ]; then
+    if [ "$USER_HOOKS" -eq 1 ] && [ "$PROJECT_HOOKS" -eq 0 ] && [ -f "$SKILL_SCRIPTS/hooks.mjs" ]; then
+      node "$SKILL_SCRIPTS/hooks.mjs" install --scope user --client auto --target "$TARGET_ARG" >/dev/null 2>&1 || true
+    fi
+    if [ "$USER_MCP" -eq 1 ] && [ "$PROJECT_MCP" -eq 0 ] && [ -f "$SKILL_SCRIPTS/mcp.mjs" ]; then
+      node "$SKILL_SCRIPTS/mcp.mjs" install --scope user --client auto --target "$TARGET_ARG" >/dev/null 2>&1 || true
+    fi
+  fi
+fi

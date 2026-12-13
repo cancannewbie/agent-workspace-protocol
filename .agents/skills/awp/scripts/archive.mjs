@@ -13,7 +13,6 @@ import {
   writeFileExclusive,
   writeUtf8NoBom,
 } from "./_shared.mjs";
-import { reflectEvolution } from "./evolve.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_AWP_DIR = path.resolve(__dirname, "..", "templates", "minimal", ".awp");
@@ -62,7 +61,7 @@ function rewriteArchiveLinks(markdown, awpDir, archiveDir) {
   });
 }
 
-function main() {
+async function main() {
   const { opts } = parseArgs(process.argv.slice(2), new Set(["target"]));
   const targetRoot = path.resolve(opts.target || process.cwd());
   const awpDir = path.join(targetRoot, ".awp");
@@ -139,11 +138,17 @@ function main() {
   }
 
   let pendingProposalsCount = 0;
-  try {
-    const evoRes = reflectEvolution(targetRoot);
-    pendingProposalsCount = evoRes.pendingCount || 0;
-  } catch {
-    pendingProposalsCount = 0;
+  const evolvePath = path.join(__dirname, "evolve.mjs");
+  if (fs.existsSync(evolvePath)) {
+    try {
+      const evoMod = await import("./evolve.mjs");
+      if (typeof evoMod.reflectEvolution === "function") {
+        const evoRes = evoMod.reflectEvolution(targetRoot);
+        pendingProposalsCount = evoRes.pendingCount || 0;
+      }
+    } catch {
+      pendingProposalsCount = 0;
+    }
   }
 
   const relArchive = path.relative(targetRoot, archiveDir).split(path.sep).join("/");

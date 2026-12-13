@@ -134,7 +134,12 @@ export function buildContextData(targetRoot, opts = {}) {
   } catch {
     deadEnds = [];
   }
-  const effectiveVer = stateObj ? computeEffectiveVerifications(absTarget, stateObj) : null;
+  let effectiveVer = null;
+  try {
+    effectiveVer = stateObj ? computeEffectiveVerifications(absTarget, stateObj) : null;
+  } catch {
+    effectiveVer = null;
+  }
   const staleVerifications = effectiveVer ? effectiveVer.stale : [];
   const escalation = stateObj?.escalation?.required ? stateObj.escalation : null;
 
@@ -383,10 +388,12 @@ function main() {
       withLinks: Boolean(opts["with-links"]),
       memoryBudget: opts["memory-budget"] ? Number(opts["memory-budget"]) : DEFAULT_MEMORY_BUDGET,
     });
-    if (payload.updateNotice) {
-      consumeRecentUpdateNotice(opts.home || null, { markShown: true });
+    if (!opts["no-auto-update"]) {
+      if (payload.updateNotice) {
+        consumeRecentUpdateNotice(opts.home || null, { markShown: true });
+      }
+      triggerBackgroundAutoUpdate(targetRoot, { home: opts.home || null });
     }
-    triggerBackgroundAutoUpdate(targetRoot, { home: opts.home || null });
   } catch (err) {
     if (opts.json) {
       console.log(JSON.stringify({ ok: false, error: err.message }, null, 2));

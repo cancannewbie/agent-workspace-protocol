@@ -27,3 +27,4 @@
 | T34 跨项目习惯双路自动识别 | 跨 2 项目复现与全局意图语义自动标记 `global-profile`，无参 `approve` 与 `rollback` | 无需额外参数自动同步 `~/.awp/profile.json`，回滚时精准撤回 |
 | T35 MCP 自进化与归档联动 | stdio 调用 `awp_evolve` 与读取 `awp://evolution`、`archive` 静默输出待审提案数 | `awp_evolve` 全链路通过、`awp://evolution` 可读、归档退出码 `0` |
 | T36 冷启动自动检测与无感更新 | 本地 HTTP 模拟 `v9.9.9` 发行源，实测 `update check/apply`、`SessionStart` 后台升级与防自覆盖 | 项目与全局副本无损升至 `9.9.9`、业务数据零丢失、一次提示且源仓库跳过 |
+| T37 瘦宿主零侵入兼容与核壳解耦 | 验证受管边界隔离（`--all-docs`）、`!pre.ok` 不崩溃、JSONC `skipped-jsonc` 零破坏、用户级 `--scope user` MCP/Hooks、干净项目不乱建 `.codex/`/`mcp.json`、`guardMode: "advisory"`、`--zero-footprint` 与无 `evolve.mjs` 独立归档 | 宿主零代码/路径污染、JSONC 原字节保留、核壳解耦可独立运行 |

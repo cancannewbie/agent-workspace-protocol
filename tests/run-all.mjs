@@ -1744,7 +1744,7 @@ async function main() {
     const mcpCfg = JSON.parse(fs.readFileSync(mcpJsonPath, "utf8"));
     assert.deepEqual(mcpCfg.mcpServers.other, { command: "echo", args: ["hi"] });
     assert.ok(mcpCfg.mcpServers.awp && mcpCfg.mcpServers.awp.command === "node");
-    const expectedMcpScript = path.join(dir, ".agents", "skills", "awp", "scripts", "mcp.mjs").split(path.sep).join("/");
+    const expectedMcpScript = ".agents/skills/awp/scripts/mcp.mjs";
     assert.equal(mcpCfg.mcpServers.awp.args[0], expectedMcpScript);
 
     const codexToml = fs.readFileSync(codexTomlPath, "utf8");
@@ -2131,7 +2131,7 @@ async function main() {
 
     try {
       const initMsg = await rpcCall(1, "initialize", { protocolVersion: "2024-11-05" });
-      assert.equal(initMsg.result.serverInfo.version, "1.2.0");
+      assert.equal(initMsg.result.serverInfo.version, "1.3.0");
       assert.ok(initMsg.result.capabilities.resources);
       assert.ok(initMsg.result.capabilities.prompts);
 
@@ -2556,7 +2556,7 @@ async function main() {
 
     try {
       const initMsg = await rpcCall(1, "initialize", { protocolVersion: "2024-11-05" });
-      assert.equal(initMsg.result.serverInfo.version, "1.2.0");
+      assert.equal(initMsg.result.serverInfo.version, "1.3.0");
 
       const toolsMsg = await rpcCall(2, "tools/list", {});
       assert.ok(toolsMsg.result.tools.some((t) => t.name === "awp_evolve"));
@@ -2785,6 +2785,155 @@ async function main() {
     } finally {
       server.close();
     }
+  });
+
+  // T37 瘦宿主零侵入兼容与核壳解耦验收
+  test("T37 瘦宿主零侵入兼容与核壳解耦验收", () => {
+    // 1. check.mjs 默认仅校验 AWP 受管路径，不越界审判宿主业务/构建产物文档；传 --all-docs 才全仓扫描
+    const chkDir = path.join(tmpRoot, "t37-check-boundary");
+    assert.equal(runNode(INIT_JS, ["--target", chkDir]).status, 0);
+    fs.mkdirSync(path.join(chkDir, "dist"), { recursive: true });
+    fs.mkdirSync(path.join(chkDir, "vendor"), { recursive: true });
+    fs.writeFileSync(path.join(chkDir, "README.md"), "# 宿主业务\n见 [不存在的文档](docs/missing.md)\n", "utf8");
+    fs.writeFileSync(path.join(chkDir, "dist", "bad.md"), "[broken](nope.md)\n", "utf8");
+    fs.writeFileSync(path.join(chkDir, "vendor", "bad.md"), "[broken](nope.md)\n", "utf8");
+
+    const chkDefault = JSON.parse(runNode(CHECK_JS, ["--target", chkDir, "--json"]).stdout);
+    assert.equal(chkDefault.ok, true, JSON.stringify(chkDefault.errors));
+    assert.equal(chkDefault.errors.length, 0);
+
+    const chkAllRes = runNode(CHECK_JS, ["--target", chkDir, "--all-docs", "--json"]);
+    assert.equal(chkAllRes.status, 1);
+    const chkAll = JSON.parse(chkAllRes.stdout);
+    assert.ok(chkAll.errors.some((e) => e.includes("README.md -> docs/missing.md")));
+    assert.equal(chkAll.errors.some((e) => e.includes("dist/") || e.includes("vendor/")), false);
+
+    // 2. init.mjs 触发 !pre.ok 只读拒绝且传 --auto-mcp 时安全退出码 2（无 ReferenceError 崩溃）
+    const roDir = path.join(tmpRoot, "t37-readonly-mcp");
+    fs.mkdirSync(path.join(roDir, ".awp"), { recursive: true });
+    fs.writeFileSync(path.join(roDir, ".awp", "orphan.txt"), "unclaimed\n", "utf8");
+    const roRes = runNode(INIT_JS, ["--target", roDir, "--auto-mcp", "--json"]);
+    assert.equal(roRes.status, 2, roRes.stderr);
+    assert.equal(JSON.parse(roRes.stdout).ok, false);
+
+    // 3. JSONC（含 // 注释与尾逗号）安全保护：不报错、不破坏原文件
+    const jsoncDir = path.join(tmpRoot, "t37-jsonc");
+    assert.equal(runNode(INIT_JS, ["--target", jsoncDir]).status, 0);
+    fs.mkdirSync(path.join(jsoncDir, ".claude"), { recursive: true });
+    const jsoncSettingsPath = path.join(jsoncDir, ".claude", "settings.json");
+    const jsoncSettingsText = '{\n  // 用户自定义注释\n  "theme": "dark",\n}\n';
+    fs.writeFileSync(jsoncSettingsPath, jsoncSettingsText, "utf8");
+    const mcpJsoncPath = path.join(jsoncDir, ".mcp.json");
+    const mcpJsoncText = '{\n  // MCP JSONC 注释\n  "mcpServers": {},\n}\n';
+    fs.writeFileSync(mcpJsoncPath, mcpJsoncText, "utf8");
+
+    const hkJsonc = JSON.parse(runNode(CLI_JS, ["hooks", "install", "--client", "claude", "--target", jsoncDir, "--json"]).stdout);
+    assert.equal(hkJsonc.results[0].status, "skipped-jsonc");
+    assert.equal(fs.readFileSync(jsoncSettingsPath, "utf8"), jsoncSettingsText);
+
+    const mcpJsonc = JSON.parse(runNode(CLI_JS, ["mcp", "install", "--client", "claude", "--target", jsoncDir, "--json"]).stdout);
+    assert.equal(mcpJsonc.results[0].status, "skipped-jsonc");
+    assert.equal(fs.readFileSync(mcpJsoncPath, "utf8"), mcpJsoncText);
+
+    // 4. 用户级 --scope user 注册 + 干净宿主项目不乱建 .codex / .mcp.json + 非 AWP 目录 Hook 静默跳过
+    const userHome = path.join(tmpRoot, "t37-user-home");
+    fs.mkdirSync(path.join(userHome, ".codex"), { recursive: true });
+    fs.mkdirSync(path.join(userHome, ".claude"), { recursive: true });
+    fs.mkdirSync(path.join(userHome, ".cursor"), { recursive: true });
+
+    const cleanHost = path.join(tmpRoot, "t37-clean-host");
+    assert.equal(runNode(INIT_JS, ["--target", cleanHost, "--no-claude-md"]).status, 0);
+
+    const autoProjMcp = JSON.parse(runNode(CLI_JS, ["mcp", "install", "--client", "auto", "--target", cleanHost, "--json"]).stdout);
+    assert.equal(autoProjMcp.results.length, 0);
+    assert.equal(fs.existsSync(path.join(cleanHost, ".codex")), false);
+    assert.equal(fs.existsSync(path.join(cleanHost, ".mcp.json")), false);
+
+    const userMcp = JSON.parse(
+      runNode(CLI_JS, ["mcp", "install", "--scope", "user", "--client", "auto", "--home", userHome, "--target", cleanHost, "--json"]).stdout,
+    );
+    assert.equal(userMcp.results.length, 3);
+    assert.ok(fs.existsSync(path.join(userHome, ".codex", "config.toml")));
+    assert.ok(fs.existsSync(path.join(userHome, ".claude.json")));
+    assert.ok(fs.existsSync(path.join(userHome, ".cursor", "mcp.json")));
+
+    const userHooks = JSON.parse(
+      runNode(CLI_JS, ["hooks", "install", "--scope", "user", "--client", "auto", "--home", userHome, "--target", cleanHost, "--json"]).stdout,
+    );
+    assert.equal(userHooks.results.length, 2);
+    assert.ok(fs.existsSync(path.join(userHome, ".claude", "settings.json")));
+    assert.ok(fs.existsSync(path.join(userHome, ".cursor", "hooks.json")));
+    assert.equal(fs.existsSync(path.join(cleanHost, ".claude")), false);
+    assert.equal(fs.existsSync(path.join(cleanHost, ".cursor")), false);
+
+    const nonAwpDir = path.join(tmpRoot, "t37-non-awp");
+    fs.mkdirSync(nonAwpDir, { recursive: true });
+    const skipHook = JSON.parse(runNode(CLI_JS, ["hooks", "run", "session-start", "--target", nonAwpDir, "--json"]).stdout);
+    assert.equal(skipHook.skipped, "no-workspace");
+
+    // 5. guardMode: "advisory" 仅记日志警告不硬阻断高风险路径编辑
+    const advDir = path.join(tmpRoot, "t37-advisory");
+    assert.equal(runNode(INIT_JS, ["--target", advDir]).status, 0);
+    const advWsPath = path.join(advDir, ".awp", "workspace.json");
+    const advWs = JSON.parse(fs.readFileSync(advWsPath, "utf8"));
+    advWs.guardMode = "advisory";
+    fs.writeFileSync(advWsPath, `${JSON.stringify(advWs, null, 2)}\n`, "utf8");
+    const advChk = JSON.parse(runNode(CHECK_JS, ["--target", advDir, "--json"]).stdout);
+    assert.equal(advChk.ok, true, JSON.stringify(advChk.errors));
+    for (let i = 0; i < 3; i++) {
+      assert.equal(
+        runNode(CLI_JS, ["evolve", "signal", "--target", advDir, "--kind", "user.boundary", "--files", "src/core/auth.ts"]).status,
+        0,
+      );
+    }
+    const advPre = runNode(CLI_JS, ["hooks", "run", "pre-tool", "--target", advDir, "--file", "src/core/auth.ts", "--json"]);
+    assert.equal(advPre.status, 0, advPre.stderr || advPre.stdout);
+    const advPreJson = JSON.parse(advPre.stdout);
+    assert.equal(advPreJson.allowed, true);
+    assert.equal(advPreJson.advisory, true);
+    assert.equal(advPreJson.advisoryReason, "evolution-boundary-guard");
+
+    // 6. --zero-footprint 个人零 Git 痕迹接入
+    const zfDir = path.join(tmpRoot, "t37-zero-footprint");
+    fs.mkdirSync(zfDir, { recursive: true });
+    assert.equal(spawnSync("git", ["init"], { cwd: zfDir, encoding: "utf8" }).status, 0);
+    fs.writeFileSync(path.join(zfDir, "AGENTS.md"), "# Team Rules\n", "utf8");
+    assert.equal(spawnSync("git", ["add", "AGENTS.md"], { cwd: zfDir, encoding: "utf8" }).status, 0);
+    assert.equal(
+      spawnSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-m", "init"], {
+        cwd: zfDir,
+        encoding: "utf8",
+      }).status,
+      0,
+    );
+    const zfRes = JSON.parse(runNode(INIT_JS, ["--target", zfDir, "--zero-footprint", "--json"]).stdout);
+    assert.equal(zfRes.zeroFootprint, true);
+    assert.ok(zfRes.zeroFootprintExcluded.includes(".awp/"));
+    assert.ok(zfRes.zeroFootprintExcluded.includes("CLAUDE.md"));
+    assert.equal(zfRes.zeroFootprintExcluded.includes("AGENTS.md"), false);
+    const gitSt = spawnSync("git", ["status", "--short"], { cwd: zfDir, encoding: "utf8" }).stdout.trim();
+    assert.equal(gitSt, "", `zero-footprint should leave git status clean, got: ${gitSt}`);
+
+    // 7. 核壳解耦：无 evolve.mjs 时 archive.mjs 仍独立运行成功
+    const coreOnlyScripts = path.join(tmpRoot, "t37-core-only-scripts");
+    fs.mkdirSync(coreOnlyScripts, { recursive: true });
+    for (const f of ["_shared.mjs", "archive.mjs"]) {
+      fs.copyFileSync(path.join(SCRIPTS_DIR, f), path.join(coreOnlyScripts, f));
+    }
+    fs.cpSync(path.join(REPO_ROOT, ".agents", "skills", "awp", "templates"), path.join(tmpRoot, "templates"), {
+      recursive: true,
+    });
+    const coreScriptsSub = path.join(tmpRoot, "scripts");
+    fs.mkdirSync(coreScriptsSub, { recursive: true });
+    for (const f of ["_shared.mjs", "archive.mjs"]) {
+      fs.copyFileSync(path.join(SCRIPTS_DIR, f), path.join(coreScriptsSub, f));
+    }
+    const coreProj = path.join(tmpRoot, "t37-core-proj");
+    assert.equal(runNode(INIT_JS, ["--target", coreProj]).status, 0);
+    assert.equal(runNode(CLI_JS, ["task", "start", "--target", coreProj, "--id", "CORE-01", "--goal", "独立归档"]).status, 0);
+    const isolatedArch = runNode(path.join(coreScriptsSub, "archive.mjs"), ["--target", coreProj, "--reset", "--json"]);
+    assert.equal(isolatedArch.status, 0, isolatedArch.stderr);
+    assert.equal(JSON.parse(isolatedArch.stdout).ok, true);
   });
 
   let passed = 0;

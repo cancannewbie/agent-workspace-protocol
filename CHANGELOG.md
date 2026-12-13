@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3.0] - 2026-12-13
+
+### Changed & Fixed (瘦宿主 · 胖全局 · 核壳解耦与 100% 无痛兼容)
+
+- **瘦宿主 · 胖全局远程一键引导**：[remote-init.sh](scripts/remote-init.sh) 与 [remote-init.ps1](scripts/remote-init.ps1) 默认将运行时装入本机全局（`install`），业务项目仅留纯文本 `.awp/` + 精简入口（不再默认拷入 JS 代码，如需自包含随仓分发可传 `--vendor` / `--copy-skill`），并在用户级（`--scope user`）注册 MCP 与 Hooks；新增 `--zero-footprint`（别名 `--stealth`）通过 `.git/info/exclude` 隐藏 `.awp/` 与新建入口实现团队仓库零 Git 痕迹接入。
+- **修复 `init.mjs` 只读拒绝崩溃并强化相对路径**：移除 [init.mjs](.agents/skills/awp/scripts/init.mjs) `!pre.ok` 分支内的错位 `mcpMode` 代码消除 `ReferenceError`；项目级调用 `mcp.mjs install` 默认传 `--relative`（优先写入跨机便携相对路径）。
+- **`check.mjs` 受管边界隔离**：[check.mjs](.agents/skills/awp/scripts/check.mjs) 扩展跳过 `dist/`/`build/`/虚环境/`target/`/`vendor/` 等产物目录，默认仅校验 `.awp/`、`.agents/skills/` 及受管入口 Markdown，避免越界审判宿主业务文档；全仓扫描可通过 `--all-docs` 开启。
+- **用户级零侵入 MCP / Hooks & JSONC 零破坏保护**：
+  - [mcp.mjs](.agents/skills/awp/scripts/mcp.mjs) 与 [hooks.mjs](.agents/skills/awp/scripts/hooks.mjs) 新增 `--scope user | project`；项目级 `auto` 探测仅在已存在客户端配置/目录时生效（不再对干净项目凭空创建 `.codex/` 或 `.mcp.json`）；
+  - [_shared.mjs](.agents/skills/awp/scripts/_shared.mjs) 新增 `readJsonFileSafe`，遇带注释/尾逗号的 JSONC 配置文件安全返回 `skipped-jsonc` 且原文件一字节不改；
+  - [workspace.schema.json](schemas/workspace.schema.json) 与 [hooks.mjs](.agents/skills/awp/scripts/hooks.mjs) 新增 `guardMode: "enforce" | "advisory"` 支持（`advisory` 模式下 L2/白名单仅记日志提示而不硬阻断编辑）。
+- **核壳解耦**：[archive.mjs](.agents/skills/awp/scripts/archive.mjs) 改为动态可选加载 `evolve.mjs`（删除进化插件后仍可独立归档）；[context.mjs](.agents/skills/awp/scripts/context.mjs) 对各扩展模块做异常隔离并支持 `--no-auto-update`。新增自动化验收测试 `T37`（`37/37`）。
+
 ## [1.2.0] - 2026-12-12
 
 ### Added

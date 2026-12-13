@@ -1,7 +1,7 @@
 # 任务交接
 
-- 任务 ID：TASK-028
-- 实际进度与相关文件：已完成启动自动检测版本与后台无感自动更新功能（并入 `AWP v1.2.0`），新增 [update.mjs](../.agents/skills/awp/scripts/update.mjs)，统一 [_shared.mjs](../.agents/skills/awp/scripts/_shared.mjs) `RUNTIME_VERSION`，扩展 [workspace.schema.json](../schemas/workspace.schema.json) `autoUpdate` 及 [init.mjs](../.agents/skills/awp/scripts/init.mjs)/[check.mjs](../.agents/skills/awp/scripts/check.mjs) 校验，接入 [cli.mjs](../.agents/skills/awp/scripts/cli.mjs)、[hooks.mjs](../.agents/skills/awp/scripts/hooks.mjs)、[context.mjs](../.agents/skills/awp/scripts/context.mjs) 与 [mcp.mjs](../.agents/skills/awp/scripts/mcp.mjs)，并在 [run-all.mjs](../tests/run-all.mjs) 新增 `T36` 实测。
-- 验证及结果：`npm test`（`36/36` PASS，退出码 `0`）、`check.mjs --target .`（0 错误 0 警告）、`cli.mjs --version`（`1.2.0`）、`cli.mjs update status`（退出码 `0`）。
+- 任务 ID：TASK-029
+- 实际进度与相关文件：已完成「瘦宿主 · 胖全局 · 用户级零侵入 MCP/Hooks · 核壳解耦」架构改造与兼容性加固（`AWP v1.3.0`）：更新 [workspace.schema.json](../schemas/workspace.schema.json)（`guardMode`）、[_shared.mjs](../.agents/skills/awp/scripts/_shared.mjs)（`readJsonFileSafe`、`zeroFootprint`）、[init.mjs](../.agents/skills/awp/scripts/init.mjs)（修复 `!pre.ok` 崩溃、支持 `--zero-footprint` / `--mcp-scope`）、[check.mjs](../.agents/skills/awp/scripts/check.mjs)（受管边界隔离与 `--all-docs`）、[mcp.mjs](../.agents/skills/awp/scripts/mcp.mjs) / [hooks.mjs](../.agents/skills/awp/scripts/hooks.mjs)（`--scope user`、相对路径默认、精准探测、JSONC 零破坏、`guardMode: "advisory"`）、[archive.mjs](../.agents/skills/awp/scripts/archive.mjs) / [context.mjs](../.agents/skills/awp/scripts/context.mjs) 核壳解耦、[remote-init.sh](../scripts/remote-init.sh) / [remote-init.ps1](../scripts/remote-init.ps1) 瘦宿主默认，以及配套文档与 `T27` / `T37` 测试。
+- 验证及结果：详见 [本地验收结果](../docs/ACCEPTANCE.md)。`npm test`（`37/37` PASS，退出码 `0`）、`npm run awp:check`（0 错误 0 警告）、`install.mjs --force` + `cli.mjs doctor`（`v1.3.0`，33 个文件全部 `in-sync`）、`npm pack --dry-run`（61 个发行文件）通过，PowerShell 语法解析 0 错误；未执行 `git commit`/`git push`，`.openidea/` 未触碰。
 - 未完成项及阻塞：无。
-- 下一步：已就绪发布 `v1.2.0`（待新任务开启前归档 `TASK-028`）。
+- 下一步：按需检查工作区改动后执行提交或发布，或开启下一任务前先归档 `TASK-029`。

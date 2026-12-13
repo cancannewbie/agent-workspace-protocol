@@ -8,6 +8,7 @@
   [switch]$AutoHooks,
   [switch]$AutoMcp,
   [switch]$LocalState,
+  [switch]$ZeroFootprint,
   [switch]$NoNode
 )
 
@@ -42,6 +43,7 @@ if (-not $NoNode -and $nodeMajor -ge 18) {
   if ($AutoHooks) { $nodeArgs += '--auto-hooks' }
   if ($AutoMcp) { $nodeArgs += '--auto-mcp' }
   if ($LocalState) { $nodeArgs += '--local-state' }
+  if ($ZeroFootprint) { $nodeArgs += '--zero-footprint' }
   & node @nodeArgs
   exit $LASTEXITCODE
 }

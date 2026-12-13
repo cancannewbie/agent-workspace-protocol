@@ -4,13 +4,13 @@
 [![Release](https://img.shields.io/github/v/release/cancannewbie/agent-workspace-protocol)](https://github.com/cancannewbie/agent-workspace-protocol/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**AWP v1.2.0** 是一套 **零外部依赖** 的跨智能体协作协议与可自进化本地运行时：把“靠提示词祈祷模型遵守”升级为 **「确定性防篡改内核 + 多客户端适配投影 + 单文件 MCP（Tools / Resources / Prompts）+ 四阶段 Hooks 事前拦截 + 自进化动态边界引擎」**，同时保留纯文本文件底座（`protocolVersion: "0.1.0"`）向后兼容，让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor / GitHub Copilot** 在同一项目内真正做到 **自动适配、切换无感、越用越稳**。
+**AWP v1.3.0** 是一套 **零外部依赖、瘦宿主无痛接入** 的跨智能体协作协议与可自进化本地运行时：把“重运行时与 MCP/Hooks”留在用户全局一次装好，把“业务项目”还原成最薄、最纯粹的纯文本协作面（`protocolVersion: "0.1.0"` 向后兼容），让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor / GitHub Copilot** 在任何语言与工具链仓库中真正做到 **零污染接入、零绝对路径泄漏、切换无感、越用越稳**。
 
 ---
 
 ## ⚡ 一键使用（只看这里就够了）
 
-在目标项目根目录执行**这一条命令**即可全套就绪（已存在 AWP 记录的项目重跑同一条命令自动进入**无损版本升级模式**，完整保留所有历史任务/交接/记忆/归档）：
+在目标项目根目录执行**这一条命令**即可无痛接入（已存在 AWP 记录的项目重跑同一条命令自动进入**无损版本升级模式**，完整保留所有历史任务/交接/记忆/归档）：
 
 - **macOS / Linux**：
   ```sh
@@ -21,17 +21,16 @@
   irm https://raw.githubusercontent.com/cancannewbie/agent-workspace-protocol/main/scripts/remote-init.ps1 | iex
   ```
 
-### 自动适配行为
+### 默认行为（瘦宿主 · 胖全局 · 零侵入）
 
 - **已安装 Node.js >= 18**：一条命令自动完成：
-  1. 初始化或无损升级 `.awp/` 与根目录 `AGENTS.md`（默认开启 `"autopilot": true`）；
-  2. 多客户端薄指针投影（`CLAUDE.md`，检测到 `.cursor/` / `.github/` 时自动补齐 `.cursor/rules/awp.mdc` / `.github/copilot-instructions.md`）；
-  3. 将完整零依赖工具链与 MCP Server 落盘到项目内 `.agents/skills/awp/`；
-  4. 为已检测到的 `.claude/` / `.cursor/` 幂等挂载 `SessionStart` / `Stop` 生命周期 Hooks；
-  5. 无损写入项目级 MCP 配置（`.codex/config.toml`、`.mcp.json`、`.cursor/mcp.json`）——**以后无论关机重启多少次，重新进入项目开对话时客户端会自动拉起 `awp-mcp`**。
-- **未安装 Node.js（或版本 < 18）**：自动输出 **Node.js 官方 LTS 版本（`https://nodejs.org/`）** 安装指引，同时以零依赖纯脚本完成基础工作区初始化（装好官方 LTS 后重跑同一条命令即自动无损升级补齐全部 `v1.2.0` 能力）。
+  1. 将完整运行时与技能同步到本机全局 `~/.agents/skills/awp/`（以及检测到的客户端全局技能目录），**不向业务仓库塞入上万行 JS 代码**（如需随仓自包含可显式加 `--vendor` / `-Vendor`）；
+  2. 在项目内仅初始化纯文本 `.awp/` 与根目录 `AGENTS.md`（默认 `"autopilot": true`）及多客户端薄指针（`CLAUDE.md`，检测到 `.cursor/` / `.github/` 时按需补齐）；
+  3. 在**用户级（`--scope user`）**为检测到的本机客户端无损挂载生命周期 Hooks 与 `awp-mcp`（遇到含注释的 JSONC 自动安全跳过，**绝不向业务仓库写入本机绝对路径或冗余 `.mcp.json`**；无 `.awp/` 的非 AWP 项目自动静默放行）。
+  4. 个人在团队存量仓库静默使用时，可加 `--zero-footprint` / `-ZeroFootprint`，通过 `.git/info/exclude` 隐藏 `.awp/` 与新建入口，保证 `git status` 100% 干净。
+- **未安装 Node.js（或版本 < 18）**：自动输出 **Node.js 官方 LTS 版本（`https://nodejs.org/`）** 安装指引，同时以零依赖纯脚本完成基础工作区初始化（装好官方 LTS 后重跑同一条命令即自动无损升级补齐全部 `v1.3.0` 能力）。
 
-> 已有 Node.js >= 18 时也可用 `npx --yes github:cancannewbie/agent-workspace-protocol init --copy-skill --auto-hooks --auto-mcp`；想暂停自动托管直接把 `.awp/workspace.json` 的 `"autopilot"` 设为 `false` 或运行 `awp autopilot off`。
+> 已有 Node.js >= 18 时也可用 `npx --yes github:cancannewbie/agent-workspace-protocol init`（加 `--zero-footprint` 个人零痕迹，或 `--copy-skill --auto-hooks --auto-mcp` 随仓分发）；想暂停自动托管直接把 `.awp/workspace.json` 的 `"autopilot"` 设为 `false` 或运行 `awp autopilot off`。
 
 ---
 

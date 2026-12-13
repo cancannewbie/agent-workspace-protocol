@@ -128,6 +128,9 @@ function main() {
       if (ws.localState !== undefined && ws.localState !== "tracked" && ws.localState !== "local-only") {
         errors.push(`workspace.json localState 必须为 "tracked" 或 "local-only"，实际为 "${String(ws.localState)}"`);
       }
+      if (ws.guardMode !== undefined && ws.guardMode !== "enforce" && ws.guardMode !== "advisory") {
+        errors.push(`workspace.json guardMode 必须为 "enforce" 或 "advisory"，实际为 "${String(ws.guardMode)}"`);
+      }
       if (ws.links !== undefined) {
         if (!Array.isArray(ws.links)) {
           errors.push("workspace.json links 必须为数组");
@@ -233,7 +236,25 @@ function main() {
   }
 
   // 全量检查 Markdown 相对链接、跨平台大小写与工作区内的符号链接
-  const { files, symlinks } = walkFilesNoFollow(targetRoot);
+  // 默认跳过常见产物/依赖目录，且仅校验 AWP 受管边界内的 Markdown（避免越界审判宿主业务文档）；传 --all-docs 可扫全仓
+  const ignoreDirs = new Set([
+    ".git",
+    "node_modules",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "target",
+    "vendor",
+    "Pods",
+    "coverage",
+    ".cache",
+    ".openidea",
+  ]);
+  const { files, symlinks } = walkFilesNoFollow(targetRoot, { skipDirs: ignoreDirs });
   for (const sym of symlinks) {
     const rel = path.relative(targetRoot, sym).split(path.sep).join("/");
     if (rel.startsWith(".awp") || rel.startsWith(".agents") || rel === "AGENTS.md") {
@@ -241,8 +262,18 @@ function main() {
     }
   }
 
+  const allDocs = Boolean(opts["all-docs"]);
+  const isManagedMarkdown = (rel) =>
+    rel === "AGENTS.md" ||
+    rel === "CLAUDE.md" ||
+    rel === ".cursor/rules/awp.mdc" ||
+    rel === ".github/copilot-instructions.md" ||
+    rel.startsWith(".awp/") ||
+    rel.startsWith(".agents/skills/");
+
   for (const mdPath of files.filter((f) => f.toLowerCase().endsWith(".md"))) {
     const relMd = path.relative(targetRoot, mdPath).split(path.sep).join("/");
+    if (!allDocs && !isManagedMarkdown(relMd)) continue;
     const text = readFileBufferChecked(mdPath).text;
     scanMarkdownLinks(text, (target) => {
       if (isExternalOrAnchorLink(target)) return target;

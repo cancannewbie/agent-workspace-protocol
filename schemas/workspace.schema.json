@@ -41,6 +41,12 @@
       "default": "tracked",
       "description": "Whether transient AWP state/handoff files are git-tracked or excluded locally via .git/info/exclude."
     },
+    "guardMode": {
+      "type": "string",
+      "enum": ["enforce", "advisory"],
+      "default": "enforce",
+      "description": "PreToolUse dynamic guard mode: 'enforce' blocks L2/whitelist violations; 'advisory' warns without blocking."
+    },
     "links": {
       "type": "array",
       "description": "Optional related repositories for cross-repo federated context.",

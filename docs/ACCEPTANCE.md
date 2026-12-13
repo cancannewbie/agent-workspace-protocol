@@ -232,3 +232,17 @@
   - `npm test`（`node tests/run-all.mjs`）：`36/36` 全绿通过（新增 `T32~T36`）。
   - `node .agents/skills/awp/scripts/check.mjs --target .`：0 错误、0 警告。
   - `node .agents/skills/awp/scripts/cli.mjs --version`：`1.2.0`。
+
+## 2026-12-13 瘦宿主、用户级零侵入与核壳解耦验收（TASK-029 · v1.3.0）
+
+- **日期与环境**：`2026-12-13`，Windows 11，Node.js `v24.22.2`
+- **核心升级内容**：
+  - **远程引导默认瘦宿主化**：升级 [remote-init.sh](../scripts/remote-init.sh) 与 [remote-init.ps1](../scripts/remote-init.ps1)，默认安装全局运行时到 `~/.agents/skills/awp/`、仅向宿主项目初始化纯文本 `.awp/` 与入口、并在用户级（`--scope user`）注册 MCP 与 Hooks（新增 `--zero-footprint` 支持团队仓零 Git 痕迹个人接入、`--vendor` 可选随仓分发）。
+  - **硬兼容修复与边界隔离**：修复 [init.mjs](../.agents/skills/awp/scripts/init.mjs) `!pre.ok` 分支内的 `mcpMode` 错位 `ReferenceError`，项目级 MCP 安装默认传 `--relative`；升级 [check.mjs](../.agents/skills/awp/scripts/check.mjs) 跳过构建/依赖产物目录且默认仅校验 AWP 受管 Markdown（`--all-docs` 开启全仓扫描）。
+  - **JSONC 保护、用户级注册与 `advisory` 模式**：[_shared.mjs](../.agents/skills/awp/scripts/_shared.mjs) 新增 `readJsonFileSafe`，[mcp.mjs](../.agents/skills/awp/scripts/mcp.mjs) 与 [hooks.mjs](../.agents/skills/awp/scripts/hooks.mjs) 支持 `--scope user`、`auto` 精准探测与 `skipped-jsonc` 零破坏保护；[workspace.schema.json](../schemas/workspace.schema.json) 新增 `guardMode: "enforce" | "advisory"`。
+  - **核壳解耦**：[archive.mjs](../.agents/skills/awp/scripts/archive.mjs) 改为动态可选导入 `evolve.mjs`；[context.mjs](../.agents/skills/awp/scripts/context.mjs) 对各扩展模块做异常隔离并支持 `--no-auto-update`。
+- **验证结果**：
+  - `npm test`（`node tests/run-all.mjs`）：`37/37` 全绿通过（升级 `T27` 相对路径断言并新增 `T37` 全边界兼容与解耦用例）。
+  - `npm run awp:check`（`check.mjs --target . --all-docs`）：0 错误、0 警告（666 个链接全部通过）。
+  - `install.mjs --force` + `cli.mjs doctor`（`v1.3.0`，33 个 Skill 文件）：本机 `~/.agents/skills/awp`、`~/.codex/skills/awp`、`~/.claude/skills/awp` 全部 `in-sync`。
+  - `npm pack --dry-run`：生成 `agent-workspace-protocol-1.3.0.tgz`（61 个发行文件）通过；`remote-init.ps1` 与 `init.ps1` PowerShell 语法解析 0 错误。

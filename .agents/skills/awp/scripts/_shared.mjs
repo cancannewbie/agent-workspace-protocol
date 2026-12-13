@@ -11,7 +11,7 @@ export const SKILL_IGNORE_NAMES = new Set([".git", "node_modules", ".DS_Store", 
 export const VALID_TASK_STATES = new Set(["进行中", "阻塞", "待验收", "已完成", "无"]);
 export const PROTOCOL_NAME = "awp";
 export const PROTOCOL_VERSION = "0.1.0";
-export const RUNTIME_VERSION = "1.2.0";
+export const RUNTIME_VERSION = "1.3.0";
 export const SKILL_PACKAGE_ITEMS = ["SKILL.md", "references", "templates", "scripts"];
 
 export const AUTOPILOT_RULE_LINES = [
@@ -1060,9 +1060,32 @@ export function resolveAwpHome(explicitHome = null) {
 }
 
 /**
- * Idempotently add transient AWP state files to .git/info/exclude when localState === "local-only".
+ * Safely read and parse a strict JSON file without overwriting JSONC or broken files.
  */
-export function ensureGitLocalStateExclude(targetRoot) {
+export function readJsonFileSafe(filePath, defaultValue = {}) {
+  const st = lstatSafe(filePath);
+  if (!st) {
+    return { exists: false, ok: true, data: defaultValue };
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return { exists: true, ok: false, reason: "not-regular-file", error: "目标路径不是普通文件" };
+  }
+  try {
+    const raw = readFileBufferChecked(filePath).text;
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { exists: true, ok: true, data: defaultValue };
+    }
+    return { exists: true, ok: true, data: JSON.parse(trimmed) };
+  } catch (err) {
+    return { exists: true, ok: false, reason: "invalid-or-jsonc", error: err.message };
+  }
+}
+
+/**
+ * Idempotently add transient AWP state files (or full zero-footprint list) to .git/info/exclude.
+ */
+export function ensureGitLocalStateExclude(targetRoot, { zeroFootprint = false, extraPaths = [] } = {}) {
   const gitDir = path.join(path.resolve(targetRoot), ".git");
   const gitStat = lstatSafe(gitDir);
   if (!gitStat || gitStat.isSymbolicLink() || !gitStat.isDirectory()) {
@@ -1072,19 +1095,28 @@ export function ensureGitLocalStateExclude(targetRoot) {
   const excludePath = path.join(infoDir, "exclude");
   fs.mkdirSync(infoDir, { recursive: true });
 
-  const startMarker = "# >>> AWP local-only state >>>";
-  const endMarker = "# <<< AWP local-only state <<<";
-  const block = [
-    startMarker,
-    ".awp/state.json",
-    ".awp/journal.jsonl",
-    ".awp/dead-ends.jsonl",
-    ".awp/HANDOFF.md",
-    ".awp/evolution/signals.jsonl",
-    ".awp/evolution/metrics.json",
-    ".awp/evolution/acks.json",
-    endMarker,
-  ].join("\n");
+  const startMarker = zeroFootprint ? "# >>> AWP zero-footprint >>>" : "# >>> AWP local-only state >>>";
+  const endMarker = zeroFootprint ? "# <<< AWP zero-footprint <<<" : "# <<< AWP local-only state <<<";
+  const lines = zeroFootprint
+    ? [
+        startMarker,
+        ".awp/",
+        ".agents/skills/awp/",
+        ...[...new Set((extraPaths || []).map((p) => String(p || "").replace(/\\/g, "/").replace(/^\.\//, "")).filter(Boolean))],
+        endMarker,
+      ]
+    : [
+        startMarker,
+        ".awp/state.json",
+        ".awp/journal.jsonl",
+        ".awp/dead-ends.jsonl",
+        ".awp/HANDOFF.md",
+        ".awp/evolution/signals.jsonl",
+        ".awp/evolution/metrics.json",
+        ".awp/evolution/acks.json",
+        endMarker,
+      ];
+  const block = lines.join("\n");
 
   const existing = fs.existsSync(excludePath) ? readFileBufferChecked(excludePath).text : "";
   if (existing.includes(startMarker) && existing.includes(endMarker)) {
@@ -1092,17 +1124,17 @@ export function ensureGitLocalStateExclude(targetRoot) {
     const endIdx = existing.indexOf(endMarker, startIdx) + endMarker.length;
     const currentBlock = existing.slice(startIdx, endIdx).replace(/\r\n/g, "\n");
     if (currentBlock === block) {
-      return { applied: false, reason: "already-present", excludePath };
+      return { applied: false, reason: "already-present", excludePath, entries: lines.slice(1, -1) };
     }
     const nextText = existing.slice(0, startIdx) + block + existing.slice(endIdx);
     writeUtf8NoBom(excludePath, nextText);
-    return { applied: true, reason: "updated", excludePath };
+    return { applied: true, reason: "updated", excludePath, entries: lines.slice(1, -1) };
   }
 
   const trimmed = existing.replace(/\s+$/, "");
   const nextText = trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
   writeUtf8NoBom(excludePath, nextText);
-  return { applied: true, reason: "added", excludePath };
+  return { applied: true, reason: "added", excludePath, entries: lines.slice(1, -1) };
 }
 
 /**

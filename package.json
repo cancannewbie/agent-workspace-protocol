@@ -1,6 +1,6 @@
 {
   "name": "agent-workspace-protocol",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "File-based Agent Workspace Protocol (.awp/) for sharing project direction, tasks, memory, skills, and handoffs across coding agents.",
   "license": "MIT",
   "author": "cancannewbie",
@@ -47,7 +47,7 @@
     "test": "node tests/run-all.mjs",
     "awp:install": "node .agents/skills/awp/scripts/install.mjs --force",
     "awp:context": "node .agents/skills/awp/scripts/context.mjs --target .",
-    "awp:check": "node .agents/skills/awp/scripts/check.mjs --target .",
+    "awp:check": "node .agents/skills/awp/scripts/check.mjs --target . --all-docs",
     "awp:doctor": "node .agents/skills/awp/scripts/cli.mjs doctor",
     "awp:skill": "node .agents/skills/awp/scripts/skill.mjs"
   }
