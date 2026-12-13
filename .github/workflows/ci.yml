@@ -65,7 +65,7 @@ jobs:
             $null = [System.Management.Automation.Language.Parser]::ParseInput($psText, [ref]$tokens, [ref]$errs)
             if ($errs.Count -gt 0) { throw "$psFile parse error" }
           }
-          powershell -NoProfile -Command "$code = [System.IO.File]::ReadAllText('scripts\remote-init.ps1', [System.Text.Encoding]::UTF8); $null = [scriptblock]::Create($code)"
+          powershell -NoProfile -Command '$code = [System.IO.File]::ReadAllText("scripts\remote-init.ps1", [System.Text.Encoding]::UTF8); $null = [scriptblock]::Create($code)'
           if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1 -NoNode -HomeDir "$env:RUNNER_TEMP\awp-ci-home" -Force
           if ($LASTEXITCODE -ne 0) { exit 1 }
