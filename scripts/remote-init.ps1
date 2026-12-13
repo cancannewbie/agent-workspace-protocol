@@ -1,4 +1,4 @@
-﻿param(
+param(
   [string]$Repo,
   [string]$Ref,
   [string]$Target,
@@ -22,6 +22,11 @@
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Decode-AwpText {
+  param([string]$B64)
+  return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($B64))
+}
 
 $effectiveRepo = if ($Repo) { $Repo } elseif ($env:AWP_REPO) { $env:AWP_REPO } else { 'cancannewbie/agent-workspace-protocol' }
 $effectiveRef = if ($Ref) { $Ref } elseif ($env:AWP_REF) { $env:AWP_REF } else { 'main' }
@@ -55,15 +60,15 @@ try {
 $selectedMode = if ($explicitMode) { $explicitMode.Trim() } else { '1' }
 if ((-not $hasExplicitOption) -and (-not $skipInteractive) -and $isInteractive) {
   Write-Host ''
-  Write-Host '请选择 AWP 接入方式（直接回车选 1）:' -ForegroundColor Cyan
-  Write-Host '  [1] 无痛瘦宿主 + 用户级 MCP/Hooks（推荐：项目仅留纯文本 .awp/ 与入口，0 代码侵入）'
-  Write-Host '  [2] 个人零 Git 痕迹模式（同 [1]，并通过 .git/info/exclude 隐藏，团队仓 git status 100% 干净）'
-  Write-Host '  [3] 随仓自包含模式（拷贝完整运行时到 .agents/skills/awp/ 并写入项目级相对路径 MCP/Hooks）'
-  $answer = (Read-Host '请输入选项 [1/2/3]').Trim()
+  Write-Host (Decode-AwpText '6K+36YCJ5oupIEFXUCDmjqXlhaXmlrnlvI/vvIjnm7TmjqXlm57ovabpgIkgMe+8iTo=') -ForegroundColor Cyan
+  Write-Host (Decode-AwpText 'ICBbMV0g5peg55eb55im5a6/5Li7ICsg55So5oi357qnIE1DUC9Ib29rc++8iOaOqOiNkO+8mumhueebruS7heeVmee6r+aWh+acrCAuYXdwLyDkuI7lhaXlj6PvvIwwIOS7o+eggeS+teWFpe+8iQ==')
+  Write-Host (Decode-AwpText 'ICBbMl0g5Liq5Lq66Zu2IEdpdCDnl5Xov7nmqKHlvI/vvIjlkIwgWzFd77yM5bm26YCa6L+HIC5naXQvaW5mby9leGNsdWRlIOmakOiXj++8jOWboumYn+S7kyBnaXQgc3RhdHVzIDEwMCUg5bmy5YeA77yJ')
+  Write-Host (Decode-AwpText 'ICBbM10g6ZqP5LuT6Ieq5YyF5ZCr5qih5byP77yI5ou36LSd5a6M5pW06L+Q6KGM5pe25YiwIC5hZ2VudHMvc2tpbGxzL2F3cC8g5bm25YaZ5YWl6aG555uu57qn55u45a+56Lev5b6EIE1DUC9Ib29rc++8iQ==')
+  $answer = (Read-Host (Decode-AwpText '6K+36L6T5YWl6YCJ6aG5IFsxLzIvM10=')).Trim()
   if ($answer -in @('1', '2', '3')) {
     $selectedMode = $answer
   } elseif ($answer -ne '') {
-    Write-Host "[AWP 提示] 未识别选项 '$answer'，将使用默认选项 [1]。" -ForegroundColor Yellow
+    Write-Host ((Decode-AwpText 'W0FXUCDmj5DnpLpdIOacquivhuWIq+mAiemhuQ==') + " '$answer'" + (Decode-AwpText '77yM5bCG5L2/55So6buY6K6k6YCJ6aG5IFsxXeOAgg==')) -ForegroundColor Yellow
     $selectedMode = '1'
   }
 }
@@ -113,7 +118,6 @@ try {
 
   $skillScripts = Join-Path $extractedRoot '.agents\skills\awp\scripts'
 
-  # 1. Sync fat global runtime unless -NoGlobal
   $installPs1 = Join-Path $skillScripts 'install.ps1'
   if ($useGlobal -and (Test-Path -LiteralPath $installPs1)) {
     $instArgs = @{ Force = $true }
@@ -124,7 +128,6 @@ try {
     }
   }
 
-  # 2. Initialize host workspace (suppress redundant manual MCP install hint during orchestrated bootstrap)
   $env:AWP_SUPPRESS_MCP_HINT = '1'
   $innerInit = Join-Path $skillScripts 'init.ps1'
   $psArgs = @{ Target = $effectiveTarget }
@@ -145,7 +148,6 @@ try {
     exit $LASTEXITCODE
   }
 
-  # 3. Register user-level MCP & Hooks (zero host-repo pollution) when Node.js >= 18
   if (-not $useNoNode) {
     $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
     if ($nodeCmd) {
@@ -165,7 +167,7 @@ try {
               $hkJson = $hkRaw | ConvertFrom-Json
               if ($hkJson.results -and $hkJson.results.Count -gt 0) {
                 $hkSummary = ($hkJson.results | ForEach-Object { "$($_.client):$($_.status)" }) -join ', '
-                Write-Host "- 用户级 Hooks (user): $hkSummary"
+                Write-Host ("- " + (Decode-AwpText '55So5oi357qnIEhvb2tzICh1c2VyKTo=') + " $hkSummary")
               }
             } catch {}
           }
@@ -178,7 +180,7 @@ try {
               $mcpJson = $mcpRaw | ConvertFrom-Json
               if ($mcpJson.results -and $mcpJson.results.Count -gt 0) {
                 $mcpSummary = ($mcpJson.results | ForEach-Object { "$($_.client):$($_.status)" }) -join ', '
-                Write-Host "- 用户级 MCP (user): $mcpSummary"
+                Write-Host ("- " + (Decode-AwpText '55So5oi357qnIE1DUCAodXNlcik6') + " $mcpSummary")
               }
             } catch {}
           }
@@ -187,7 +189,7 @@ try {
     }
   }
 
-  Write-Host "AWP 全部就绪（模式 [$selectedMode]），无需后续手动执行命令，直接与任意智能体对话即可。" -ForegroundColor Green
+  Write-Host ((Decode-AwpText 'QVdQIOWFqOmDqOWwsee7qu+8iOaooeW8jw==') + " [$selectedMode]" + (Decode-AwpText '77yJ77yM5peg6ZyA5ZCO57ut5omL5Yqo5omn6KGM5ZG95Luk77yM55u05o6l5LiO5Lu75oSP5pm66IO95L2T5a+56K+d5Y2z5Y+v44CC')) -ForegroundColor Green
 }
 finally {
   if ($null -eq $prevSuppressHint) {

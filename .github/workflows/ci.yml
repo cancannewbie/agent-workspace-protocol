@@ -55,12 +55,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($psFile in @('scripts\remote-install.ps1', 'scripts\remote-init.ps1', '.agents\skills\awp\scripts\install.ps1', '.agents\skills\awp\scripts\init.ps1')) {
+          foreach ($psFile in @('scripts\remote-install.ps1', 'scripts\remote-init.ps1', 'scripts\install.ps1', '.agents\skills\awp\scripts\install.ps1', '.agents\skills\awp\scripts\init.ps1')) {
+            $rawBytes = [System.IO.File]::ReadAllBytes($psFile)
+            if ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF) {
+              throw "$psFile must NOT have UTF-8 BOM (breaks irm | iex in Windows PowerShell 5.1)"
+            }
             $psText = [System.IO.File]::ReadAllText($psFile, [System.Text.Encoding]::UTF8)
             $tokens = $null; $errs = $null
             $null = [System.Management.Automation.Language.Parser]::ParseInput($psText, [ref]$tokens, [ref]$errs)
             if ($errs.Count -gt 0) { throw "$psFile parse error" }
           }
+          powershell -NoProfile -Command "$code = [System.IO.File]::ReadAllText('scripts\remote-init.ps1', [System.Text.Encoding]::UTF8); $null = [scriptblock]::Create($code)"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1 -NoNode -HomeDir "$env:RUNNER_TEMP\awp-ci-home" -Force
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if (-not (Test-Path "$env:RUNNER_TEMP\awp-ci-home\.agents\skills\awp\SKILL.md")) { exit 1 }

@@ -1,4 +1,4 @@
-﻿param(
+param(
   [string]$Target,
   [string]$ProjectId,
   [string]$Adapters = 'auto',
@@ -17,6 +17,11 @@ $ErrorActionPreference = 'Stop'
 $skillDir = Split-Path -Parent $PSScriptRoot
 $initJs = Join-Path $PSScriptRoot 'init.mjs'
 $templateDir = Join-Path $skillDir 'templates\minimal'
+
+function Decode-AwpText {
+  param([string]$B64)
+  return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($B64))
+}
 
 $effectiveTarget = if ($Target) { [System.IO.Path]::GetFullPath($Target) } else { (Get-Location).Path }
 
@@ -51,12 +56,18 @@ if (-not $NoNode -and $nodeMajor -ge 18) {
 }
 
 if ($NoNode -or (-not $nodeCmd) -or $nodeMajor -lt 18) {
-  $verNote = if ($detectedNodeVer -and $nodeMajor -lt 18) { "当前检测到 Node.js $detectedNodeVer（低于要求的 v18+）" } elseif ($NoNode) { '当前以 -NoNode 纯脚本降级模式运行' } else { '未检测到 Node.js' }
-  Write-Host "[AWP 提示] $verNote，将先初始化基础工作区（MCP Server / Hooks / 事件内核 / 隐形快照需 Node.js >= 18）。" -ForegroundColor Yellow
-  Write-Host '建议安装 Node.js 官方 LTS 版本（>= 18）：' -ForegroundColor Yellow
-  Write-Host '  - 官方下载：https://nodejs.org/ （请选择 LTS 长期支持版）' -ForegroundColor Yellow
-  Write-Host '  - Windows 一键安装：winget install OpenJS.NodeJS.LTS' -ForegroundColor Yellow
-  Write-Host '安装完成后重跑同一条命令，即可自动无损升级并启用全部 AWP v1.0.0 能力。' -ForegroundColor Yellow
+  $verNote = if ($detectedNodeVer -and $nodeMajor -lt 18) {
+    (Decode-AwpText '5b2T5YmN5qOA5rWL5YiwIE5vZGUuanM=') + " $detectedNodeVer" + (Decode-AwpText '77yI5L2O5LqO6KaB5rGC55qEIHYxOCvvvIk=')
+  } elseif ($NoNode) {
+    Decode-AwpText '5b2T5YmN5LulIC1Ob05vZGUg57qv6ISa5pys6ZmN57qn5qih5byP6L+Q6KGM'
+  } else {
+    Decode-AwpText '5pyq5qOA5rWL5YiwIE5vZGUuanM='
+  }
+  Write-Host ((Decode-AwpText 'W0FXUCDmj5DnpLpd') + " $verNote" + (Decode-AwpText '77yM5bCG5YWI5Yid5aeL5YyW5Z+656GA5bel5L2c5Yy677yITUNQIFNlcnZlciAvIEhvb2tzIC8g5LqL5Lu25YaF5qC4IC8g6ZqQ5b2i5b+r54Wn6ZyAIE5vZGUuanMgPj0gMTjvvInjgII=')) -ForegroundColor Yellow
+  Write-Host (Decode-AwpText '5bu66K6u5a6J6KOFIE5vZGUuanMg5a6Y5pa5IExUUyDniYjmnKzvvIg+PSAxOO+8ie+8mg==') -ForegroundColor Yellow
+  Write-Host ((Decode-AwpText 'ICAtIOWumOaWueS4i+i9ve+8mmh0dHBzOi8vbm9kZWpzLm9yZy8g77yI6K+36YCJ5oupIExUUyDplb/mnJ/mlK/mjIHniYjvvIk=')) -ForegroundColor Yellow
+  Write-Host ((Decode-AwpText 'ICAtIFdpbmRvd3Mg5LiA6ZSu5a6J6KOF77ya') + 'winget install OpenJS.NodeJS.LTS') -ForegroundColor Yellow
+  Write-Host (Decode-AwpText '5a6J6KOF5a6M5oiQ5ZCO6YeN6LeR5ZCM5LiA5p2h5ZG95Luk77yM5Y2z5Y+v6Ieq5Yqo5peg5o2f5Y2H57qn5bm25ZCv55So5YWo6YOoIEFXUCDog73lipvjgII=') -ForegroundColor Yellow
 }
 
 $targetItem = Get-Item -LiteralPath $effectiveTarget -Force -ErrorAction SilentlyContinue
@@ -154,9 +165,11 @@ function Upgrade-AgentsAutopilot {
   param([string]$AgentsPath, [string]$TemplateAgentsPath)
   $templateText = [System.IO.File]::ReadAllText($TemplateAgentsPath, [System.Text.Encoding]::UTF8)
   $templateLines = $templateText -replace "`r`n", "`n" -split "`n"
+  $headingTarget = Decode-AwpText 'IyMg5peg5oSf6Ieq5Yqo5omY566h77yIQXV0b3BpbG9077yJ'
+  $sectionTitle = Decode-AwpText '5peg5oSf6Ieq5Yqo5omY566h77yIQXV0b3BpbG9077yJ'
   $tplStart = -1
   for ($i = 0; $i -lt $templateLines.Length; $i++) {
-    if ($templateLines[$i] -match '^##\s+无感自动托管（Autopilot）\s*$') {
+    if ($templateLines[$i].Trim() -eq $headingTarget) {
       $tplStart = $i
       break
     }
@@ -185,11 +198,9 @@ function Upgrade-AgentsAutopilot {
   $headIdx = -1
   $headPrefix = '##'
   for ($i = 0; $i -lt $lines.Count; $i++) {
-    if ($lines[$i] -match '^(#{2,3})\s+无感自动托管（Autopilot）\s*$') {
-      $headIdx = $i
-      $headPrefix = $Matches[1]
-      break
-    }
+    $tLine = $lines[$i].Trim()
+    if ($tLine -eq ("## " + $sectionTitle)) { $headIdx = $i; $headPrefix = '##'; break }
+    if ($tLine -eq ("### " + $sectionTitle)) { $headIdx = $i; $headPrefix = '###'; break }
   }
 
   $nextText = $null
@@ -209,7 +220,7 @@ function Upgrade-AgentsAutopilot {
     }
     $outLines = [System.Collections.Generic.List[string]]::new()
     for ($i = 0; $i -lt $headIdx; $i++) { $outLines.Add($lines[$i]) }
-    $outLines.Add("$headPrefix 无感自动托管（Autopilot）")
+    $outLines.Add("$headPrefix $sectionTitle")
     foreach ($rb in $ruleBody) { $outLines.Add($rb) }
     foreach ($tb in $trailingBlanks) { $outLines.Add($tb) }
     for ($i = $endIdx; $i -lt $lines.Count; $i++) { $outLines.Add($lines[$i]) }
@@ -219,7 +230,7 @@ function Upgrade-AgentsAutopilot {
     $outLines = [System.Collections.Generic.List[string]]::new()
     $outLines.Add($trimmed)
     $outLines.Add('')
-    $outLines.Add('## 无感自动托管（Autopilot）')
+    $outLines.Add($headingTarget)
     foreach ($rb in $ruleBody) { $outLines.Add($rb) }
     $nextText = ($outLines -join $eol) + $eol
   }
@@ -298,21 +309,21 @@ if ($adapterRaw -eq 'all') {
 if ($NoClaudeMd) { $useClaudeAdapter = $false }
 
 if ($useClaudeAdapter) {
-  $claudeText = "# Claude Code 入口`n`n请直接遵循 @AGENTS.md（[AGENTS.md](AGENTS.md)）中的 AWP 入口与无感自动托管规则。`n"
+  $claudeText = Decode-AwpText 'IyBDbGF1ZGUgQ29kZSDlhaXlj6MKCuivt+ebtOaOpemBteW+qiBAQUdFTlRTLm1k77yIW0FHRU5UUy5tZF0oQUdFTlRTLm1kKe+8ieS4reeahCBBV1Ag5YWl5Y+j5LiO5peg5oSf6Ieq5Yqo5omY566h6KeE5YiZ44CCCg=='
   $null = Write-ExclusiveBytes -FilePath (Join-Path $effectiveTarget 'CLAUDE.md') -Bytes ($utf8NoBom.GetBytes($claudeText))
 }
 if ($useCursorAdapter) {
   $cursorDir = Join-Path $effectiveTarget '.cursor'
   $cursorRulesDir = Join-Path $cursorDir 'rules'
   if ((Ensure-DirSafe $cursorDir) -and (Ensure-DirSafe $cursorRulesDir)) {
-    $cursorText = "---`ndescription: AWP (Agent Workspace Protocol) entry pointer`nalwaysApply: true`n---`n`n请直接遵循项目根目录的 [AGENTS.md](../../AGENTS.md) 中的 AWP 入口与无感自动托管规则。`n"
+    $cursorText = Decode-AwpText 'LS0tCmRlc2NyaXB0aW9uOiBBV1AgKEFnZW50IFdvcmtzcGFjZSBQcm90b2NvbCkgZW50cnkgcG9pbnRlcgphbHdheXNBcHBseTogdHJ1ZQotLS0KCuivt+ebtOaOpemBteW+qumhueebruagueebruW9leeahCBbQUdFTlRTLm1kXSguLi8uLi9BR0VOVFMubWQpIOS4reeahCBBV1Ag5YWl5Y+j5LiO5peg5oSf6Ieq5Yqo5omY566h6KeE5YiZ44CCCg=='
     $null = Write-ExclusiveBytes -FilePath (Join-Path $cursorRulesDir 'awp.mdc') -Bytes ($utf8NoBom.GetBytes($cursorText))
   }
 }
 if ($useCopilotAdapter) {
   $githubDir = Join-Path $effectiveTarget '.github'
   if (Ensure-DirSafe $githubDir) {
-    $copilotText = "# GitHub Copilot 入口`n`n请直接遵循项目根目录的 [AGENTS.md](../AGENTS.md) 中的 AWP 入口与无感自动托管规则。`n"
+    $copilotText = Decode-AwpText 'IyBHaXRIdWIgQ29waWxvdCDlhaXlj6MKCuivt+ebtOaOpemBteW+qumhueebruagueebruW9leeahCBbQUdFTlRTLm1kXSguLi9BR0VOVFMubWQpIOS4reeahCBBV1Ag5YWl5Y+j5LiO5peg5oSf6Ieq5Yqo5omY566h6KeE5YiZ44CCCg=='
     $null = Write-ExclusiveBytes -FilePath (Join-Path $githubDir 'copilot-instructions.md') -Bytes ($utf8NoBom.GetBytes($copilotText))
   }
 }
@@ -348,5 +359,9 @@ if ($skillsReady -and ($CopySkill -or ($isUpgrade -and $hasExistingSkillDir))) {
 
 $modeLabel = if ($NoAutopilot) { 'off' } else { 'on' }
 $opLabel = if ($isUpgrade) { 'upgrade' } else { 'init' }
-$summaryPrefix = if ($isUpgrade) { 'AWP 检测到已有工作区记录，已完成版本升级（保留历史记录）' } else { 'AWP 初始化完成' }
+$summaryPrefix = if ($isUpgrade) {
+  Decode-AwpText 'QVdQIOajgOa1i+WIsOW3suacieW3peS9nOWMuuiusOW9le+8jOW3suWujOaIkOeJiOacrOWNh+e6p++8iOS/neeVmeWOhuWPsuiusOW9le+8iQ=='
+} else {
+  Decode-AwpText 'QVdQIOWIneWni+WMluWujOaIkA=='
+}
 Write-Host "$summaryPrefix (pure-pwsh): $effectiveTarget (mode=$opLabel, projectId=$ProjectId, autopilot=$modeLabel, created=$script:createdCount, updated=$script:updatedCount, kept=$script:keptCount)"
