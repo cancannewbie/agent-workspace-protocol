@@ -1,6 +1,6 @@
-# AWP 核心规范总纲（底座 v0.1 / 运行时 v1.1.0）
+# AWP 核心规范总纲（底座 v0.1 / 运行时 v1.2.0）
 
-AWP（Agent Workspace Protocol）通过项目内的纯文本文件（Markdown 与 JSON）与零依赖本地运行时，在多智能体、多客户端与多机器间共享项目方向、任务、记忆、技能与交接证据。文件底座保持 `protocolVersion: "0.1.0"` 100% 向后兼容，运行时由九项核心规范（`AWP-001` ~ `AWP-009`）构成：
+AWP（Agent Workspace Protocol）通过项目内的纯文本文件（Markdown 与 JSON）与零依赖本地运行时，在多智能体、多客户端与多机器间共享项目方向、任务、记忆、技能、交接证据与自进化规则。文件底座保持 `protocolVersion: "0.1.0"` 100% 向后兼容，运行时由十项核心规范（`AWP-001` ~ `AWP-010`）构成：
 
 | 编号 | 规范名称 | 核心作用 |
 | --- | --- | --- |
@@ -13,6 +13,7 @@ AWP（Agent Workspace Protocol）通过项目内的纯文本文件（Markdown �
 | AWP-007 | Event Kernel & Checkpoints | 抗强杀事件日志、零信任证据、双源防覆盖与隐形快照 |
 | AWP-008 | Dead-End, Escalation & Memory Decay | 死胡同账本、步骤级基线熔断与记忆代谢整理 |
 | AWP-009 | MCP, Hooks & Federation | 单文件 MCP Server（Tools/Resources/Prompts）、生命周期钩子与跨仓联邦 |
+| AWP-010 | Self-Evolution & Dynamic Boundaries | 快慢双回路进化、风险热力图、不可变宪章与跨项目习惯自动识别 |
 
 ---
 
@@ -108,8 +109,9 @@ AWP（Agent Workspace Protocol）通过项目内的纯文本文件（Markdown �
 
 ---
 
-## AWP-007 ~ AWP-009（确定性内核、记忆代谢与 MCP/Hooks 硬接管）
+## AWP-007 ~ AWP-010（确定性内核、记忆代谢、MCP/Hooks 与自进化）
 
 1. **AWP-007 事件内核与防覆盖**：`.awp/state.json` + `.awp/journal.jsonl` 渲染 `TASK.md`/`HANDOFF.md` 并记录 `renderedHashes`，Hook 自动渲染检测到外部手改漂移时跳过覆盖并告警；`awp task complete` 默认阻断 `stale` 或失败验证未修复的伪完成；`awp archive --reset` 自动轮转 `journal.jsonl` 与任务局部死胡同（保留 `global` 死胡同）；`awp checkpoint` 基于私有 `refs/awp/checkpoints/*` 零污染快照。
 2. **AWP-008 死胡同、基线白名单与记忆代谢**：`.awp/dead-ends.jsonl` 冷启动置顶；步骤进入 `in_progress` 自动锁定当前工作树 `baselineHashes`，`verify` 仅按本步骤增量改动判越界；`memory` 支持 `smart` 符号锚点防误报、`append`/`patch`、`recall --budget` 与 `consolidate`。
-3. **AWP-009 MCP 与四阶段 Hooks**：[mcp.mjs](../scripts/mcp.mjs) 通过 stdio JSON-RPC 2.0 暴露 7 个工具 + 5 个 `resources` + 3 个 `prompts`；[hooks.mjs](../scripts/hooks.mjs) 优先写入项目内相对路径并支持 `SessionStart`（真实上下文注入）、`Stop`（树未变智能去重）、`PreCompact`（压缩前快照）与 `PreToolUse`（白名单/安全闸门前置拦截）。
+3. **AWP-009 MCP 与四阶段 Hooks**：[mcp.mjs](../scripts/mcp.mjs) 通过 stdio JSON-RPC 2.0 暴露 8 个工具 + 6 个 `resources` + 3 个 `prompts`；[hooks.mjs](../scripts/hooks.mjs) 优先写入项目内相对路径并支持 `SessionStart`（真实上下文注入）、`Stop`（树未变智能去重）、`PreCompact`（压缩前快照）与 `PreToolUse`（白名单/安全闸门/动态风险边界拦截）。
+4. **AWP-010 自进化与动态边界**：[evolve.mjs](../scripts/evolve.mjs) 通过 `.awp/evolution/` 捕获回滚/熔断/死胡同/用户纠偏信号并计算 `14` 天半衰期目录风险热力图（`L0/L1/L2` + `ack` 防死锁）；经不可变宪章（C1~C4）校验后提案落盘至正式载体，并通过跨项目复现（`~/.awp/habit-ledger.jsonl`）与全局意图语义双路自动识别同步至个人大脑（`~/.awp/profile.json`）。

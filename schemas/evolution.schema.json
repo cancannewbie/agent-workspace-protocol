@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AWP Self-Evolution Schema (AWP-010)",
+  "type": "object",
+  "properties": {
+    "metrics": {
+      "type": "object",
+      "required": ["schemaVersion", "halfLifeDays", "scopes"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "halfLifeDays": { "type": "number", "minimum": 1 },
+        "updatedAt": { "type": "string" },
+        "scopes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["rawScore", "signalCount"],
+            "properties": {
+              "rawScore": { "type": "number", "minimum": 0, "maximum": 10 },
+              "signalCount": { "type": "integer", "minimum": 0 },
+              "lastNegativeAt": { "type": ["string", "null"] },
+              "lastPositiveAt": { "type": ["string", "null"] },
+              "reasons": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "required": ["id", "category", "scope", "scopeLevel", "summary", "targetType", "status", "evidenceRefs", "createdAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "patternKey": { "type": "string" },
+        "category": { "type": "string", "enum": ["boundary", "heuristic", "skill", "rule"] },
+        "scope": { "type": "string" },
+        "scopeLevel": { "type": "string", "enum": ["project", "global-profile"] },
+        "autoDetectedGlobal": { "type": "boolean" },
+        "globalDetectionSource": { "type": ["string", "null"], "enum": ["cross-project-recurrence", "global-intent", null] },
+        "habitKind": { "type": ["string", "null"], "enum": ["preference", "redline", null] },
+        "summary": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["memory", "safety-gate", "agents-rule", "skill-draft"] },
+        "patchText": { "type": "string" },
+        "evidenceRefs": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["candidate", "trial", "active", "rejected", "retired"] },
+        "syncedToProfile": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "appliedAt": { "type": ["string", "null"] },
+        "appliedAnchor": { "type": ["string", "null"] },
+        "rejectedReason": { "type": ["string", "null"] },
+        "rolledBackAt": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

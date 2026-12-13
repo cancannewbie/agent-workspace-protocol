@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  appendJsonl,
   getChangedCodeFiles,
   lstatSafe,
   matchSimpleGlob,
@@ -13,7 +14,6 @@ import {
   toValidSkillName,
   writeUtf8NoBom,
 } from "./_shared.mjs";
-import { appendJournal } from "./state.mjs";
 
 function unquoteYaml(val) {
   const s = String(val || "").trim();
@@ -652,7 +652,8 @@ export function consolidateMemories(targetRoot, { apply = false } = {}) {
     const nextIndex = `${finalLines.join("\n").replace(/\n+$/, "")}\n`;
     writeUtf8NoBom(indexPath, nextIndex);
     if (fs.existsSync(path.join(absRoot, ".awp"))) {
-      appendJournal(absRoot, {
+      appendJsonl(path.join(absRoot, ".awp", "journal.jsonl"), {
+        ts: new Date().toISOString(),
         type: "memory.consolidated",
         suspectCount: audit.suspect.length,
         dedupedIndexLines: duplicateLines.length,

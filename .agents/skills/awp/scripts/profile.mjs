@@ -50,6 +50,38 @@ function writeUserProfile(homeDir, profile) {
   return payload;
 }
 
+export function addUserHabit(homeDir = null, { kind = "preference", text = "" } = {}) {
+  const cleanText = String(text || "").trim();
+  if (!cleanText) {
+    throw new Error("addUserHabit 需要非空 text");
+  }
+  const field = kind === "redline" ? "redlines" : "preferences";
+  const current = readUserProfile(homeDir) || { language: "zh-CN", preferences: [], redlines: [] };
+  const existed = current[field].includes(cleanText);
+  if (!existed) {
+    current[field].push(cleanText);
+  }
+  const saved = writeUserProfile(homeDir, current);
+  return { ok: true, added: !existed, profilePath: getProfilePath(homeDir), profile: saved };
+}
+
+export function removeUserHabit(homeDir = null, { kind = "preference", text = "" } = {}) {
+  const cleanText = String(text || "").trim();
+  if (!cleanText) {
+    return { ok: true, removed: false, profilePath: getProfilePath(homeDir), profile: readUserProfile(homeDir) };
+  }
+  const existing = readUserProfile(homeDir);
+  if (!existing) {
+    return { ok: true, removed: false, profilePath: getProfilePath(homeDir), profile: null };
+  }
+  const field = kind === "redline" ? "redlines" : "preferences";
+  const beforeLen = existing[field].length;
+  existing[field] = existing[field].filter((item) => item !== cleanText);
+  const removed = existing[field].length !== beforeLen;
+  const saved = removed ? writeUserProfile(homeDir, existing) : existing;
+  return { ok: true, removed, profilePath: getProfilePath(homeDir), profile: saved };
+}
+
 export function readRegistry(homeDir = null) {
   const p = getRegistryPath(homeDir);
   const st = lstatSafe(p);

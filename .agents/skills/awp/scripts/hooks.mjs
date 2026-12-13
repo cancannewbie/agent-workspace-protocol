@@ -13,7 +13,9 @@ import {
   writeUtf8NoBom,
 } from "./_shared.mjs";
 import { buildContextData } from "./context.mjs";
+import { getEffectiveRiskForPath, hasActiveAck, recordSignal } from "./evolve.mjs";
 import { appendJournal, loadState, saveStateAndRender } from "./state.mjs";
+import { consumeRecentUpdateNotice, triggerBackgroundAutoUpdate } from "./update.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SELF_POSIX = fileURLToPath(import.meta.url).split(path.sep).join("/");
@@ -183,6 +185,15 @@ function buildAdditionalContext(ctx) {
   if (Array.isArray(ctx.recalledMemories) && ctx.recalledMemories.length > 0) {
     lines.push(`[按变更路径精准召回记忆] ${ctx.recalledMemories.map((m) => `${m.relPath}(${m.title})`).join(", ")}`);
   }
+  if (ctx.evolutionSummary) {
+    const hrs = ctx.evolutionSummary.highRiskScopes || [];
+    if (hrs.length > 0) {
+      lines.push(`[EVOLUTION-BOUNDARY 高风险边界] ${hrs.map((s) => `${s.scope}(${s.level}:${s.score})`).join(", ")}`);
+    }
+    if (ctx.evolutionSummary.pendingProposalsCount > 0) {
+      lines.push(`[EVOLUTION-PROPOSALS] 待审进化提案 ${ctx.evolutionSummary.pendingProposalsCount} 条（运行 awp evolve list 查看）`);
+    }
+  }
   return lines.join("\n");
 }
 
@@ -263,6 +274,15 @@ function runPreToolCheck(targetRoot, opts) {
           gate: g,
           command: String(targetCmd).slice(0, 200),
         });
+        try {
+          recordSignal(targetRoot, {
+            kind: "hook.pre_tool_blocked",
+            scope: ".",
+            summary: `safety-gate: ${g}`,
+          });
+        } catch {
+          // Silent
+        }
         return {
           ok: false,
           phase: "pre-tool",
@@ -298,6 +318,15 @@ function runPreToolCheck(targetRoot, opts) {
               file: rel,
               whitelist: activeStep.filesWhitelist,
             });
+            try {
+              recordSignal(targetRoot, {
+                kind: "hook.pre_tool_blocked",
+                files: [rel],
+                summary: `whitelist-violation @ ${activeStep.id}: ${rel}`,
+              });
+            } catch {
+              // Silent
+            }
             return {
               ok: false,
               phase: "pre-tool",
@@ -313,10 +342,73 @@ function runPreToolCheck(targetRoot, opts) {
     }
   }
 
+  // 3. Dynamic evolution boundary check for file edits
+  let caution = null;
+  let riskLevel = "L0";
+  let acked = null;
+  if (targetFile) {
+    const rel = normalizeRelTarget(targetRoot, targetFile);
+    if (rel && rel !== ".awp" && !rel.startsWith(".awp/") && !rel.startsWith("..")) {
+      const risk = getEffectiveRiskForPath(targetRoot, rel, { now: opts.now || null });
+      riskLevel = risk.level;
+      if (risk.level === "L2") {
+        const state = loadState(targetRoot);
+        acked = hasActiveAck(targetRoot, rel, { taskId: state?.taskId || null, now: opts.now || null });
+        if (!acked) {
+          appendJournal(targetRoot, {
+            type: "hook.evolution_guard_blocked",
+            file: rel,
+            riskScore: risk.score,
+            matchedScope: risk.matchedScope,
+          });
+          return {
+            ok: false,
+            phase: "pre-tool",
+            allowed: false,
+            reason: "evolution-boundary-guard",
+            file: rel,
+            riskScore: risk.score,
+            riskLevel: "L2",
+            matchedScope: risk.matchedScope,
+            reasons: risk.reasons,
+            hint: `该路径风险分达 ${risk.score} (${risk.matchedScope})，请先向用户确认改动范围并运行 awp evolve ack --scope ${risk.matchedScope}`,
+          };
+        }
+        riskLevel = "L2-acked";
+      } else if (risk.level === "L1") {
+        let checkpointId = null;
+        if (fs.existsSync(path.join(targetRoot, ".git"))) {
+          try {
+            const cpRes = spawnSync(
+              process.execPath,
+              [path.join(__dirname, "checkpoint.mjs"), "create", "--target", targetRoot, "--label", "auto-caution", "--json"],
+              { encoding: "utf8" },
+            );
+            if (!cpRes.error && cpRes.status === 0) {
+              checkpointId = JSON.parse(cpRes.stdout).id || null;
+            }
+          } catch {
+            checkpointId = null;
+          }
+        }
+        caution = {
+          riskScore: risk.score,
+          riskLevel: "L1",
+          matchedScope: risk.matchedScope,
+          reasons: risk.reasons,
+          checkpointId,
+        };
+      }
+    }
+  }
+
   return {
     ok: true,
     phase: "pre-tool",
     allowed: true,
+    riskLevel,
+    ackedBy: acked ? acked.id : null,
+    caution,
     file: targetFile ? normalizeRelTarget(targetRoot, targetFile) : null,
     command: targetCmd || null,
   };
@@ -330,8 +422,25 @@ function runHookPhase(targetRoot, phase, opts = {}) {
   }
 
   if (phase === "session-start") {
+    let updateNotice = null;
+    try {
+      updateNotice = consumeRecentUpdateNotice(opts.home || null, { markShown: true });
+    } catch {
+      updateNotice = null;
+    }
+    let autoUpdateTriggered = false;
+    try {
+      const bg = triggerBackgroundAutoUpdate(targetRoot, { home: opts.home || null });
+      autoUpdateTriggered = Boolean(bg?.triggered);
+    } catch {
+      autoUpdateTriggered = false;
+    }
+
     const ctx = buildContextData(targetRoot, { home: opts.home || null });
-    const additionalContext = buildAdditionalContext(ctx);
+    let additionalContext = buildAdditionalContext(ctx);
+    if (updateNotice) {
+      additionalContext = `[AWP Auto-Update] ${updateNotice}\n${additionalContext}`;
+    }
     return {
       ok: true,
       phase,
@@ -344,6 +453,8 @@ function runHookPhase(targetRoot, phase, opts = {}) {
       suspectMemoriesCount: (ctx.suspectMemories || []).length,
       gitDirty: Boolean(ctx.git?.dirty),
       changedFilesCount: ctx.git?.totalChanged || 0,
+      updateNotice,
+      autoUpdateTriggered,
       additionalContext,
       hookSpecificOutput: {
         hookEventName: "SessionStart",
@@ -497,7 +608,7 @@ function main() {
     return;
   }
 
-  const { opts, positional } = parseArgs(args.slice(1), new Set(["target", "client", "file", "cmd", "home"]));
+  const { opts, positional } = parseArgs(args.slice(1), new Set(["target", "client", "file", "cmd", "home", "now"]));
   const targetRoot = path.resolve(opts.target || process.cwd());
 
   try {

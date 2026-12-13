@@ -219,3 +219,16 @@
   - `npm test`（`node tests/run-all.mjs`）：`31/31` 全绿通过（新增 `T28~T31` 覆盖上述全部能力）。
   - `node .agents/skills/awp/scripts/check.mjs --target .`：0 错误、0 警告。
   - `node .agents/skills/awp/scripts/cli.mjs --version`：`1.1.0`。
+
+## 2026-12-12 自进化与动态边界 MVP 验收（TASK-027 · v1.2.0）
+
+- **日期与环境**：`2026-12-12`，Windows 11，Node.js `v24.22.2`
+- **核心升级内容**：
+  - 新增自进化引擎 [evolve.mjs](../.agents/skills/awp/scripts/evolve.mjs) 与 [evolution.schema.json](../schemas/evolution.schema.json)，落地 `.awp/evolution/` 信号账本、14 天半衰期双层目录风险热力图、`ack` 防死锁放行与不可变宪章（C1~C4）。
+  - 完成 [checkpoint.mjs](../.agents/skills/awp/scripts/checkpoint.mjs)、[verify.mjs](../.agents/skills/awp/scripts/verify.mjs)、[state.mjs](../.agents/skills/awp/scripts/state.mjs)、[hooks.mjs](../.agents/skills/awp/scripts/hooks.mjs)、[context.mjs](../.agents/skills/awp/scripts/context.mjs)、[archive.mjs](../.agents/skills/awp/scripts/archive.mjs)、[check.mjs](../.agents/skills/awp/scripts/check.mjs)、[profile.mjs](../.agents/skills/awp/scripts/profile.mjs) 与 [mcp.mjs](../.agents/skills/awp/scripts/mcp.mjs) 全链路联动，实现跨项目个人习惯双路自动识别与 `profile.json` 双向同步。
+  - 新增规范分卷 [AWP-010.md](../specification/AWP-010.md) 并同步全景文档至 `v1.2.0`。
+  - 新增无感更新引擎 [update.mjs](../.agents/skills/awp/scripts/update.mjs) 并接入 `cli`/`hooks`/`context`/`mcp` 冷启动后台检测与无损升级（含 6 小时冷却、排他锁与源仓库防自覆盖）。
+- **验证结果**：
+  - `npm test`（`node tests/run-all.mjs`）：`36/36` 全绿通过（新增 `T32~T36`）。
+  - `node .agents/skills/awp/scripts/check.mjs --target .`：0 错误、0 警告。
+  - `node .agents/skills/awp/scripts/cli.mjs --version`：`1.2.0`。

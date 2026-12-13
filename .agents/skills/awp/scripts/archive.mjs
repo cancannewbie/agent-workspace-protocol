@@ -13,6 +13,7 @@ import {
   writeFileExclusive,
   writeUtf8NoBom,
 } from "./_shared.mjs";
+import { reflectEvolution } from "./evolve.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_AWP_DIR = path.resolve(__dirname, "..", "templates", "minimal", ".awp");
@@ -137,11 +138,26 @@ function main() {
     resetDone = true;
   }
 
+  let pendingProposalsCount = 0;
+  try {
+    const evoRes = reflectEvolution(targetRoot);
+    pendingProposalsCount = evoRes.pendingCount || 0;
+  } catch {
+    pendingProposalsCount = 0;
+  }
+
   const relArchive = path.relative(targetRoot, archiveDir).split(path.sep).join("/");
   if (opts.json) {
-    console.log(JSON.stringify({ ok: true, taskId: parsed.taskId, archiveDir: relArchive, reset: resetDone }, null, 2));
+    console.log(
+      JSON.stringify(
+        { ok: true, taskId: parsed.taskId, archiveDir: relArchive, reset: resetDone, pendingProposalsCount },
+        null,
+        2,
+      ),
+    );
   } else {
-    console.log(`已归档任务 ${parsed.taskId} -> ${relArchive}/ (reset=${resetDone})`);
+    const extra = pendingProposalsCount > 0 ? `, pendingProposals=${pendingProposalsCount}` : "";
+    console.log(`已归档任务 ${parsed.taskId} -> ${relArchive}/ (reset=${resetDone}${extra})`);
   }
 }
 

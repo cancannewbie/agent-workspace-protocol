@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/cancannewbie/agent-workspace-protocol)](https://github.com/cancannewbie/agent-workspace-protocol/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**AWP v1.1.0** 是一套 **零外部依赖** 的跨智能体协作协议与本地运行时：把“靠提示词祈祷模型遵守”升级为 **「确定性防篡改内核 + 多客户端适配投影 + 单文件 MCP（Tools / Resources / Prompts）+ 四阶段生命周期 Hooks 事前拦截与自动兜底」**，同时保留纯文本文件底座（`protocolVersion: "0.1.0"`）向后兼容，让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor / GitHub Copilot** 在同一项目内真正做到 **自动适配、全面接入、切换无感**。
+**AWP v1.2.0** 是一套 **零外部依赖** 的跨智能体协作协议与可自进化本地运行时：把“靠提示词祈祷模型遵守”升级为 **「确定性防篡改内核 + 多客户端适配投影 + 单文件 MCP（Tools / Resources / Prompts）+ 四阶段 Hooks 事前拦截 + 自进化动态边界引擎」**，同时保留纯文本文件底座（`protocolVersion: "0.1.0"`）向后兼容，让 **Antigravity / Codex / Claude Code / DeepSeek Harness / Cursor / GitHub Copilot** 在同一项目内真正做到 **自动适配、切换无感、越用越稳**。
 
 ---
 
@@ -29,18 +29,18 @@
   3. 将完整零依赖工具链与 MCP Server 落盘到项目内 `.agents/skills/awp/`；
   4. 为已检测到的 `.claude/` / `.cursor/` 幂等挂载 `SessionStart` / `Stop` 生命周期 Hooks；
   5. 无损写入项目级 MCP 配置（`.codex/config.toml`、`.mcp.json`、`.cursor/mcp.json`）——**以后无论关机重启多少次，重新进入项目开对话时客户端会自动拉起 `awp-mcp`**。
-- **未安装 Node.js（或版本 < 18）**：自动输出 **Node.js 官方 LTS 版本（`https://nodejs.org/`）** 安装指引，同时以零依赖纯脚本完成基础工作区初始化（装好官方 LTS 后重跑同一条命令即自动无损升级补齐全部 `v1.1.0` 能力）。
+- **未安装 Node.js（或版本 < 18）**：自动输出 **Node.js 官方 LTS 版本（`https://nodejs.org/`）** 安装指引，同时以零依赖纯脚本完成基础工作区初始化（装好官方 LTS 后重跑同一条命令即自动无损升级补齐全部 `v1.2.0` 能力）。
 
 > 已有 Node.js >= 18 时也可用 `npx --yes github:cancannewbie/agent-workspace-protocol init --copy-skill --auto-hooks --auto-mcp`；想暂停自动托管直接把 `.awp/workspace.json` 的 `"autopilot"` 设为 `false` 或运行 `awp autopilot off`。
 
 ---
 
-## 六大核心能力与真实应用场景（v1.1.0）
+## 核心能力与真实应用场景（v1.2.0）
 
-### 1. 一条命令全套启动 & 无感自动托管（Autopilot）
+### 1. 一条命令全套启动 & 无感自动托管（Autopilot）& 冷启动无感更新
 - **写前拆清单与阶段落盘（抗中途中断）**：接到自然语言需求时，智能体在改动业务代码前先拆成可勾选执行清单（`- [ ]`）落盘 `TASK.md` 与初始 `HANDOFF.md`，每完成一项立即勾选 `- [x]` 并刷新检查点；纯问答与只读查看保持零写入。
 - **切换主动询问接力**：开启新对话或切换智能体时先最小冷启动读取 `workspace.json`、`TASK.md`、`HANDOFF.md` 与 `memory/INDEX.md`（不展开全量记忆正文），若存在未完成任务且开场宽泛则先简报并主动询问是否续接。
-- **已有记录无损升级**：重跑初始化自动进入 `upgrade` 模式，完整保留全部业务记录，仅原地升级 `AGENTS.md` 中的 Autopilot 规则区块与项目内 `.agents/skills/awp/`。
+- **启动自动检测 & 后台无感升级**：在 `SessionStart`、`awp context` 或 MCP 启动时自动后台检查版本更新（6 小时冷却、源仓库防自覆盖、断网静默不阻塞）；发现新版本时后台无损升级项目内 `.agents/skills/awp/` 与全局 Skill 副本，100% 保留既有任务/交接/记忆/进化记录（可用 `awp update off` 或 `AWP_AUTO_UPDATE=0` 关闭）。
 
 ### 2. 单文件零依赖 MCP Server & 四阶段生命周期 Hooks（硬接管兜底）
 - **7 Tools + 5 Resources + 3 Prompts（`awp mcp serve`）**：通过 stdio JSON-RPC 2.0 进程内直调暴露 `awp_resume`、`awp_checkpoint`、`awp_verify`、`awp_deadend_record`、`awp_memory_manage`、`awp_skill_install` 与 `awp_skill_load`，并提供 `awp://context` 等 5 个只读 Resource 与 3 个标准化 Prompt。
@@ -89,9 +89,10 @@
 | --- | --- | --- |
 | **启动与适配** | `init` / `adapt` / `autopilot` | 初始化或无损升级工作区、投影多客户端薄指针、开关无感托管 |
 | **MCP 与钩子** | `mcp [serve\|install\|status\|uninstall\|config]` · `hooks` | 启停零依赖 MCP Server、写入项目级重启自动拉起配置、挂载/运行 Hooks |
+| **自进化与边界** | `evolve [signal\|reflect\|status\|list\|approve\|reject\|rollback\|ack]` | 记录学习信号、计算风险热力图、宪章校验提案与跨项目习惯自动同步 |
 | **事件与校验** | `task` · `deadend` · `verify` · `context` | 维护事件日志、记录死胡同、签发代码树证据、提取最小冷启动现场 |
 | **快照与记忆** | `checkpoint` · `memory` · `check` · `archive` | 隐形 Git 快照回滚、代码锚定记忆代谢、全项目体检、归档重算链接 |
-| **技能与个人** | `skill` · `profile` · `radar` · `doctor` · `bundle` | 技能直装/绑定/同步、个人偏好红线、跨项目雷达、一致性体检与便携包 |
+| **技能与个人** | `skill` · `profile` · `radar` · `update` · `doctor` · `bundle` | 技能直装/绑定/同步、个人偏好红线、跨项目雷达、无感自动更新、体检与便携包 |
 
 ---
 
@@ -107,7 +108,7 @@
 
 ---
 
-## 九项核心规范（AWP-001 ~ AWP-009）
+## 十项核心规范（AWP-001 ~ AWP-010）
 
 | 编号 | 协议规范 | 解决的问题 | 规范分卷 |
 | --- | --- | --- | --- |
@@ -120,15 +121,16 @@
 | **AWP-007** | Event Kernel & Checkpoints | 抗强杀事件日志、零信任证据与隐形快照 | [AWP-007.md](specification/AWP-007.md) |
 | **AWP-008** | Dead-End, Escalation & Memory Decay | 死胡同账本、异构熔断与记忆代谢 | [AWP-008.md](specification/AWP-008.md) |
 | **AWP-009** | MCP, Hooks & Federation | 单文件 MCP Server、Hooks 与跨仓联邦 | [AWP-009.md](specification/AWP-009.md) |
+| **AWP-010** | Self-Evolution & Dynamic Boundaries | 自进化、动态风险边界、不可变宪章与跨项目习惯识别 | [AWP-010.md](specification/AWP-010.md) |
 
-> 完整单页可携带总纲见 [PROTOCOL.md](.agents/skills/awp/references/PROTOCOL.md)，Schema 约束见 [workspace.schema.json](schemas/workspace.schema.json) 与 [state.schema.json](schemas/state.schema.json)。
+> 完整单页可携带总纲见 [PROTOCOL.md](.agents/skills/awp/references/PROTOCOL.md)，Schema 约束见 [workspace.schema.json](schemas/workspace.schema.json)、[state.schema.json](schemas/state.schema.json) 与 [evolution.schema.json](schemas/evolution.schema.json)。
 
 ---
 
 ## 仓库自测与文档导航
 
 ```sh
-npm test            # 运行 T01~T31 全套跨平台自动化验收
+npm test            # 运行 T01~T36 全套跨平台自动化验收
 npm run awp:context # 查看当前最小冷启动上下文（不含全量记忆正文）
 npm run awp:check   # 校验当前工作区结构、Schema、ID 一致性、大小写与相对链接
 npm run awp:doctor  # 核验本机全局 Skill 副本与源包是否完全一致

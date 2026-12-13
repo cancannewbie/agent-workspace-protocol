@@ -17,6 +17,7 @@ import {
   sha256Text,
   writeUtf8NoBom,
 } from "./_shared.mjs";
+import { recordSignal } from "./evolve.mjs";
 
 const VALID_STEP_STATUSES = new Set(["pending", "in_progress", "done", "blocked"]);
 const VALID_TIERS = new Set(["high", "standard", "mechanical"]);
@@ -593,6 +594,17 @@ export function deadendAdd(targetRoot, opts = {}) {
   }
   if (state) {
     saveStateAndRender(targetRoot, state, { detectDrift: true });
+  }
+  try {
+    if (fs.existsSync(path.join(targetRoot, ".awp", "workspace.json"))) {
+      recordSignal(targetRoot, {
+        kind: "deadend.recorded",
+        files,
+        summary: `${approach} => ${reason}`,
+      });
+    }
+  } catch {
+    // Silent signal hook failure
   }
   return { ok: true, entry };
 }

@@ -11,6 +11,7 @@ export const SKILL_IGNORE_NAMES = new Set([".git", "node_modules", ".DS_Store", 
 export const VALID_TASK_STATES = new Set(["进行中", "阻塞", "待验收", "已完成", "无"]);
 export const PROTOCOL_NAME = "awp";
 export const PROTOCOL_VERSION = "0.1.0";
+export const RUNTIME_VERSION = "1.2.0";
 export const SKILL_PACKAGE_ITEMS = ["SKILL.md", "references", "templates", "scripts"];
 
 export const AUTOPILOT_RULE_LINES = [
@@ -1079,6 +1080,9 @@ export function ensureGitLocalStateExclude(targetRoot) {
     ".awp/journal.jsonl",
     ".awp/dead-ends.jsonl",
     ".awp/HANDOFF.md",
+    ".awp/evolution/signals.jsonl",
+    ".awp/evolution/metrics.json",
+    ".awp/evolution/acks.json",
     endMarker,
   ].join("\n");
 

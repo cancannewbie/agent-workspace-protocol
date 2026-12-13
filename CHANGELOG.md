@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.0] - 2026-12-12
+
+### Added
+
+- **自进化与动态边界引擎（`AWP-010` / `awp evolve`）**：
+  - 新增 [.agents/skills/awp/scripts/evolve.mjs](.agents/skills/awp/scripts/evolve.mjs) 与 [schemas/evolution.schema.json](schemas/evolution.schema.json)，在 `.awp/evolution/` 维护只追加学习信号账本（`signals.jsonl`）、双层目录风险热力图（`metrics.json`，`[0, 10]` 分 + `14` 天自然半衰期）、临时放行令牌（`acks.json`）与提案池（`proposals.jsonl`）。
+  - 全链路硬信号自动埋点：[checkpoint.mjs](.agents/skills/awp/scripts/checkpoint.mjs)（`restore` +3）、[verify.mjs](.agents/skills/awp/scripts/verify.mjs)（`escalation` +3、`fail` +1、`pass` -1）、[state.mjs](.agents/skills/awp/scripts/state.mjs)（`deadend` +2）、[hooks.mjs](.agents/skills/awp/scripts/hooks.mjs)（`pre-tool` 拦截 +2）。
+  - 动态边界联动：[hooks.mjs](.agents/skills/awp/scripts/hooks.mjs) `PreToolUse` 接入风险热力图（`L1` 警示+自动快照兜底，`L2` 拦截并支持 `awp evolve ack` 防死锁）；[context.mjs](.agents/skills/awp/scripts/context.mjs) 与 `SessionStart` 精简展示高风险区与待审提案；[archive.mjs](.agents/skills/awp/scripts/archive.mjs) 归档时静默 `reflectEvolution`。
+  - 不可变宪章校验（`validateAgainstConstitution`）：硬拦截弱化边界（C1）、改写内核或 `PROJECT.md`（C2）、密钥泄漏/超 `300` 字符/`AGENTS.md` 进化区超 `12` 条上限（C3）及无证据提案（C4）。
+  - **跨项目个人习惯双路自动识别**：通过 `~/.awp/habit-ledger.jsonl` 跨 `≥ 2` 项目复现或未绑定业务文件的全局意图表达，自动标记 `scopeLevel: "global-profile"`，无额外参数 `approve` 即自动同步至 `~/.awp/profile.json`（`rollback` 精准撤回，`reject` 写入抑制签名）。
+  - MCP 与文档同步：[mcp.mjs](.agents/skills/awp/scripts/mcp.mjs) 升级至 `v1.2.0` 并新增 `awp_evolve` 工具与 `awp://evolution` 资源；新增规范 [AWP-010.md](specification/AWP-010.md) 与自动化验收测试 `T32~T35`（`35/35`）。
+- **启动自动检测与后台无感更新（`awp update`）**：
+  - 新增 [.agents/skills/awp/scripts/update.mjs](.agents/skills/awp/scripts/update.mjs) 并在 [cli.mjs](.agents/skills/awp/scripts/cli.mjs)、[hooks.mjs](.agents/skills/awp/scripts/hooks.mjs)（`SessionStart`）、[context.mjs](.agents/skills/awp/scripts/context.mjs) 与 [mcp.mjs](.agents/skills/awp/scripts/mcp.mjs)（`initialize`/`awp_resume`）接入冷启动非阻塞后台检测与无损升级（6 小时冷却、`update.lock` 排他锁、源仓库防自覆盖、断网静默、一次性轻量升级提示）；
+  - 在 [workspace.schema.json](schemas/workspace.schema.json)、[init.mjs](.agents/skills/awp/scripts/init.mjs) 与 [check.mjs](.agents/skills/awp/scripts/check.mjs) 新增 `autoUpdate` 开关支持，新增 `T36` 端到端测试（`36/36`）。
+
 ## [1.1.0] - 2026-12-12
 
 ### Added & Fixed

@@ -23,6 +23,11 @@
       "default": true,
       "description": "Whether AWP Autopilot mode is enabled (defaults to true when omitted)."
     },
+    "autoUpdate": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether background auto-update check and silent upgrade is enabled on startup (defaults to true)."
+    },
     "safetyGates": {
       "type": "array",
       "items": {

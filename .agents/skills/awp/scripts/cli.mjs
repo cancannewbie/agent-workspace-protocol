@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  RUNTIME_VERSION,
   collectSkillManifest,
   compareManifests,
   copySkillPackageItems,
@@ -16,7 +17,7 @@ import {
 import { SKILL_ROOT, detectClientTargets } from "./install.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI_VERSION = "1.1.0";
+const CLI_VERSION = RUNTIME_VERSION;
 
 function printHelp() {
   console.log(`AWP CLI v${CLI_VERSION} (零依赖跨平台入口)
@@ -33,6 +34,7 @@ function printHelp() {
   deadend    负向记忆 / 已否决路径账本 (add | list)
   verify     零信任真实命令证据签发与熔断解卡 (run | lock | resolve)
   memory     代码锚定记忆自动代谢与精准召回 (save | append | patch | audit | confirm | retire | recall | consolidate)
+  evolve     协议自进化与动态边界引擎 (signal | reflect | status | list | approve | reject | rollback | ack)
   profile    用户级个人大脑偏好与全局红线 (~/.awp/profile.json)
   radar      本机跨项目活跃任务雷达 (~/.awp/registry.json)
   checkpoint 隐形 Git 时间胶囊 (create | list | restore | prune)
@@ -42,6 +44,7 @@ function printHelp() {
   archive    归档当前已完成任务并重算相对链接 (转发 archive.mjs)
   install    同步全局 AWP Skill 到各客户端目录 (转发 install.mjs)
   skill      管理本地技能目录与加载技能 (source/load/search/wrap/sync/new/list/check/install/add/doctor/bundle)
+  update     启动无感检测与自动更新 (status | check | apply | on | off)
   doctor     检查跨平台运行环境与全局 AWP Skill 副本一致性
   bundle     导出脱离源仓库的独立离线便携包目录
   --help     显示此帮助信息
@@ -277,6 +280,7 @@ function main() {
   if (cmd === "deadend") return forwardScript("state.mjs", ["deadend", ...rest]);
   if (cmd === "verify") return forwardScript("verify.mjs", rest);
   if (cmd === "memory") return forwardScript("memory.mjs", rest);
+  if (cmd === "evolve") return forwardScript("evolve.mjs", rest);
   if (cmd === "profile") return forwardScript("profile.mjs", ["profile", ...rest]);
   if (cmd === "radar") return forwardScript("profile.mjs", ["radar", ...rest]);
   if (cmd === "context") return forwardScript("context.mjs", rest);
@@ -285,6 +289,7 @@ function main() {
   if (cmd === "archive") return forwardScript("archive.mjs", rest);
   if (cmd === "install") return forwardScript("install.mjs", rest);
   if (cmd === "skill") return forwardScript("skill.mjs", rest);
+  if (cmd === "update") return forwardScript("update.mjs", rest);
   if (cmd === "doctor") return runDoctor(rest);
   if (cmd === "bundle") return runBundle(rest);
 

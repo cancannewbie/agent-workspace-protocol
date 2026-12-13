@@ -3,10 +3,15 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+
+if (!process.env.AWP_AUTO_UPDATE) {
+  process.env.AWP_AUTO_UPDATE = "0";
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -26,10 +31,11 @@ function runNode(scriptPath, args = [], opts = {}) {
   });
 }
 
-function spawnNodeAsync(scriptPath, args = []) {
+function spawnNodeAsync(scriptPath, args = [], opts = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [scriptPath, ...args], {
-      cwd: REPO_ROOT,
+      cwd: opts.cwd || REPO_ROOT,
+      env: opts.env || process.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -2125,7 +2131,7 @@ async function main() {
 
     try {
       const initMsg = await rpcCall(1, "initialize", { protocolVersion: "2024-11-05" });
-      assert.equal(initMsg.result.serverInfo.version, "1.1.0");
+      assert.equal(initMsg.result.serverInfo.version, "1.2.0");
       assert.ok(initMsg.result.capabilities.resources);
       assert.ok(initMsg.result.capabilities.prompts);
 
@@ -2179,6 +2185,605 @@ async function main() {
           // Ignore cleanup error
         }
       }
+    }
+  });
+
+  // T32 动态风险热力图计分、14 天自然衰减、L1/L2 动态拦截与 ack 防死锁
+  test("T32 动态风险热力图计分、14 天自然衰减、L1/L2 动态拦截与 ack 防死锁", () => {
+    const dir = path.join(tmpRoot, "t32-risk-heatmap");
+    const fakeHome = path.join(tmpRoot, "t32-home");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+
+    const gitCheck = spawnSync("git", ["--version"], { encoding: "utf8" });
+    if (!gitCheck.error && gitCheck.status === 0) {
+      assert.equal(spawnSync("git", ["init"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.email", "awp@example.com"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.name", "AWP Test"], { cwd: dir, encoding: "utf8" }).status, 0);
+      fs.mkdirSync(path.join(dir, "src", "auth"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src", "auth", "login.mjs"), "export const v = 1;\n", "utf8");
+      assert.equal(spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" }).status, 0);
+      assert.equal(spawnSync("git", ["commit", "-m", "init"], { cwd: dir, encoding: "utf8" }).status, 0);
+    }
+
+    assert.equal(runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "EVO-32", "--goal", "测试动态边界"]).status, 0);
+
+    // 1. 累积到 L1（3分：user.boundary=+3 或 deadend=+2 + verify.fail=+1）
+    assert.equal(
+      runNode(CLI_JS, [
+        "evolve",
+        "signal",
+        "--target",
+        dir,
+        "--home",
+        fakeHome,
+        "--kind",
+        "deadend.recorded",
+        "--files",
+        "src/auth/login.mjs",
+        "--summary",
+        "JWT 过期未校验",
+      ]).status,
+      0,
+    );
+    assert.equal(
+      runNode(CLI_JS, [
+        "evolve",
+        "signal",
+        "--target",
+        dir,
+        "--home",
+        fakeHome,
+        "--kind",
+        "verify.fail",
+        "--files",
+        "src/auth/login.mjs",
+        "--summary",
+        "auth test failed",
+      ]).status,
+      0,
+    );
+
+    const l1Res = runNode(CLI_JS, ["hooks", "run", "pre-tool", "--target", dir, "--file", "src/auth/token.mjs", "--json"]);
+    assert.equal(l1Res.status, 0, l1Res.stderr || l1Res.stdout);
+    const l1Json = JSON.parse(l1Res.stdout);
+    assert.equal(l1Json.allowed, true);
+    assert.equal(l1Json.riskLevel, "L1");
+    assert.ok(l1Json.caution && l1Json.caution.riskScore >= 3);
+
+    // 2. 继续累积到 L2（+3 => 6分），触发 evolution-boundary-guard 拦截（退出码 2）
+    assert.equal(
+      runNode(CLI_JS, [
+        "evolve",
+        "signal",
+        "--target",
+        dir,
+        "--home",
+        fakeHome,
+        "--kind",
+        "checkpoint.restore",
+        "--files",
+        "src/auth/login.mjs",
+        "--summary",
+        "回滚 auth 改动",
+      ]).status,
+      0,
+    );
+
+    const l2Res = runNode(CLI_JS, ["hooks", "run", "pre-tool", "--target", dir, "--file", "src/auth/token.mjs", "--json"]);
+    assert.equal(l2Res.status, 2);
+    const l2Json = JSON.parse(l2Res.stdout);
+    assert.equal(l2Json.allowed, false);
+    assert.equal(l2Json.reason, "evolution-boundary-guard");
+    assert.equal(l2Json.riskLevel, "L2");
+
+    // 3. ack 临时放行防死锁
+    const ackRes = JSON.parse(
+      runNode(CLI_JS, ["evolve", "ack", "--target", dir, "--scope", "src/auth", "--reason", "用户已确认重构范围", "--json"]).stdout,
+    );
+    assert.equal(ackRes.ok, true);
+    const ackedRes = runNode(CLI_JS, ["hooks", "run", "pre-tool", "--target", dir, "--file", "src/auth/token.mjs", "--json"]);
+    assert.equal(ackedRes.status, 0);
+    assert.equal(JSON.parse(ackedRes.stdout).riskLevel, "L2-acked");
+
+    // 4. 14 天后自然半衰期衰减：6 分 -> 3 分（L1）；28 天后 -> 1.5 分（L0）
+    const future28d = new Date(Date.now() + 29 * 24 * 60 * 60 * 1000).toISOString();
+    const decayedStatus = JSON.parse(
+      runNode(CLI_JS, ["evolve", "status", "--target", dir, "--home", fakeHome, "--now", future28d, "--json"]).stdout,
+    );
+    const authScope = decayedStatus.allScopes.find((s) => s.scope === "src/auth");
+    assert.ok(authScope && authScope.level === "L0", JSON.stringify(authScope));
+  });
+
+  // T33 不可变宪章硬拦截、提案审批自动落盘与可逆回滚
+  test("T33 不可变宪章硬拦截、提案审批自动落盘与可逆回滚", async () => {
+    const dir = path.join(tmpRoot, "t33-constitution");
+    const fakeHome = path.join(tmpRoot, "t33-home");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+
+    const { validateAgainstConstitution } = await import(
+      new URL("../.agents/skills/awp/scripts/evolve.mjs", import.meta.url).href
+    );
+
+    // C1 禁止弱化边界
+    const c1 = validateAgainstConstitution({
+      action: "remove-gate",
+      summary: "移除 safetyGates",
+      patchText: "禁用 verify 校验",
+      evidenceRefs: ["SIG-1"],
+    });
+    assert.equal(c1.ok, false);
+    assert.ok(c1.violations.some((v) => v.startsWith("C1")));
+
+    // C2 禁止改内核脚本与 PROJECT.md
+    const c2 = validateAgainstConstitution({
+      targetPath: ".agents/skills/awp/scripts/verify.mjs",
+      summary: "修改验签",
+      patchText: "跳过验签",
+      evidenceRefs: ["SIG-1"],
+    });
+    assert.equal(c2.ok, false);
+    assert.ok(c2.violations.some((v) => v.startsWith("C2")));
+
+    // C3 拦截密钥、长度超限及 AGENTS.md 12条预算
+    const c3Secret = validateAgainstConstitution({
+      summary: "记录密钥",
+      patchText: "token sk-abcdefghijklmnopqrstuvwxyz123456",
+      evidenceRefs: ["SIG-1"],
+    });
+    assert.equal(c3Secret.ok, false);
+    const c3Budget = validateAgainstConstitution(
+      { targetType: "agents-rule", summary: "新规则", patchText: "新规则", evidenceRefs: ["SIG-1"] },
+      { evolvedRulesCount: 12 },
+    );
+    assert.equal(c3Budget.ok, false);
+
+    // C4 强制证据链
+    const c4 = validateAgainstConstitution({ summary: "无证据规则", patchText: "规则", evidenceRefs: [] });
+    assert.equal(c4.ok, false);
+
+    // 合法信号 -> reflect -> approve 落盘 AGENTS.md -> rollback 可逆撤回 -> reject 抑制
+    assert.equal(
+      runNode(CLI_JS, [
+        "evolve",
+        "signal",
+        "--target",
+        dir,
+        "--home",
+        fakeHome,
+        "--kind",
+        "user.boundary",
+        "--scope",
+        "src/db",
+        "--summary",
+        "修改数据库迁移前必须先导出备份",
+      ]).status,
+      0,
+    );
+    const ref1 = JSON.parse(runNode(CLI_JS, ["evolve", "reflect", "--target", dir, "--home", fakeHome, "--json"]).stdout);
+    assert.equal(ref1.createdCount, 1);
+    const propId = ref1.newProposals[0].id;
+
+    const appRes = JSON.parse(
+      runNode(CLI_JS, ["evolve", "approve", "--target", dir, "--home", fakeHome, "--id", propId, "--json"]).stdout,
+    );
+    assert.equal(appRes.ok, true);
+    assert.ok(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8").includes(propId));
+
+    const rbRes = JSON.parse(
+      runNode(CLI_JS, ["evolve", "rollback", "--target", dir, "--home", fakeHome, "--id", propId, "--json"]).stdout,
+    );
+    assert.equal(rbRes.proposal.status, "retired");
+    assert.equal(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8").includes(propId), false);
+
+    // reject 抑制防骚扰：拒绝后再次 reflect 不会再生成同提案
+    assert.equal(
+      runNode(CLI_JS, [
+        "evolve",
+        "signal",
+        "--target",
+        dir,
+        "--home",
+        fakeHome,
+        "--kind",
+        "user.boundary",
+        "--scope",
+        "src/ui",
+        "--summary",
+        "不要修改按钮配色",
+      ]).status,
+      0,
+    );
+    const ref2 = JSON.parse(runNode(CLI_JS, ["evolve", "reflect", "--target", dir, "--home", fakeHome, "--json"]).stdout);
+    const rejId = ref2.newProposals[0].id;
+    assert.equal(
+      runNode(CLI_JS, ["evolve", "reject", "--target", dir, "--home", fakeHome, "--id", rejId, "--reason", "仅临时要求"]).status,
+      0,
+    );
+    const ref3 = JSON.parse(runNode(CLI_JS, ["evolve", "reflect", "--target", dir, "--home", fakeHome, "--json"]).stdout);
+    assert.equal(ref3.createdCount, 0);
+  });
+
+  // T34 跨项目个人习惯“双路自动识别”、无参审批同步至 ~/.awp/profile.json 与精准回滚
+  test("T34 跨项目个人习惯双路自动识别、无参审批同步与精准回滚", () => {
+    const fakeHome = path.join(tmpRoot, "t34-home");
+    const projA = path.join(tmpRoot, "t34-proj-a");
+    const projB = path.join(tmpRoot, "t34-proj-b");
+    const projC = path.join(tmpRoot, "t34-proj-c");
+    assert.equal(runNode(INIT_JS, ["--target", projA, "--project-id", "proj-a"]).status, 0);
+    assert.equal(runNode(INIT_JS, ["--target", projB, "--project-id", "proj-b"]).status, 0);
+    assert.equal(runNode(INIT_JS, ["--target", projC, "--project-id", "proj-c"]).status, 0);
+
+    // 路径 A：同一习惯模式在两个不同项目复现，无需全局关键字即可自动识别为 global-profile
+    const habitText = "修改公开函数前先检查下游调用方";
+    assert.equal(
+      runNode(CLI_JS, [
+        "evolve",
+        "signal",
+        "--target",
+        projA,
+        "--home",
+        fakeHome,
+        "--kind",
+        "user.correction",
+        "--scope",
+        "src/api",
+        "--summary",
+        habitText,
+      ]).status,
+      0,
+    );
+    assert.equal(
+      runNode(CLI_JS, [
+        "evolve",
+        "signal",
+        "--target",
+        projB,
+        "--home",
+        fakeHome,
+        "--kind",
+        "user.correction",
+        "--scope",
+        "lib/core",
+        "--summary",
+        habitText,
+      ]).status,
+      0,
+    );
+    const refB = JSON.parse(runNode(CLI_JS, ["evolve", "reflect", "--target", projB, "--home", fakeHome, "--json"]).stdout);
+    assert.equal(refB.createdCount, 1);
+    const propA = refB.newProposals[0];
+    assert.equal(propA.scopeLevel, "global-profile");
+    assert.equal(propA.globalDetectionSource, "cross-project-recurrence");
+
+    // 无额外参数执行 approve，自动同步写入 fakeHome/.awp/profile.json
+    const appA = JSON.parse(
+      runNode(CLI_JS, ["evolve", "approve", "--target", projB, "--home", fakeHome, "--id", propA.id, "--json"]).stdout,
+    );
+    assert.equal(appA.syncedToProfile, true);
+    const profAfterA = JSON.parse(fs.readFileSync(path.join(fakeHome, ".awp", "profile.json"), "utf8"));
+    assert.ok(profAfterA.preferences.includes(habitText));
+
+    // 路径 B：单项目全局意图语义自动识别为 redline
+    const redlineText = "所有项目永远不要直接强推 main 分支";
+    assert.equal(
+      runNode(CLI_JS, [
+        "evolve",
+        "signal",
+        "--target",
+        projC,
+        "--home",
+        fakeHome,
+        "--kind",
+        "user.boundary",
+        "--scope",
+        ".",
+        "--summary",
+        redlineText,
+      ]).status,
+      0,
+    );
+    const refC = JSON.parse(runNode(CLI_JS, ["evolve", "reflect", "--target", projC, "--home", fakeHome, "--json"]).stdout);
+    assert.equal(refC.createdCount, 1);
+    const propB = refC.newProposals[0];
+    assert.equal(propB.scopeLevel, "global-profile");
+    assert.equal(propB.globalDetectionSource, "global-intent");
+    assert.equal(propB.habitKind, "redline");
+
+    const appB = JSON.parse(
+      runNode(CLI_JS, ["evolve", "approve", "--target", projC, "--home", fakeHome, "--id", propB.id, "--json"]).stdout,
+    );
+    assert.equal(appB.syncedToProfile, true);
+    const profAfterB = JSON.parse(fs.readFileSync(path.join(fakeHome, ".awp", "profile.json"), "utf8"));
+    assert.ok(profAfterB.redlines.includes(redlineText));
+
+    // 回滚时同步从个人大脑精准撤回
+    const rbB = JSON.parse(
+      runNode(CLI_JS, ["evolve", "rollback", "--target", projC, "--home", fakeHome, "--id", propB.id, "--json"]).stdout,
+    );
+    assert.equal(rbB.removedFromProfile, true);
+    const profAfterRb = JSON.parse(fs.readFileSync(path.join(fakeHome, ".awp", "profile.json"), "utf8"));
+    assert.equal(profAfterRb.redlines.includes(redlineText), false);
+    assert.ok(profAfterRb.preferences.includes(habitText));
+  });
+
+  // T35 MCP awp_evolve 工具、awp://evolution 资源及归档静默反思实测
+  test("T35 MCP awp_evolve 工具、awp://evolution 资源及归档静默反思实测", async () => {
+    const dir = path.join(tmpRoot, "t35-mcp-evolve");
+    const fakeHome = path.join(tmpRoot, "t35-home");
+    assert.equal(runNode(INIT_JS, ["--target", dir]).status, 0);
+    assert.equal(runNode(CLI_JS, ["task", "start", "--target", dir, "--id", "EVO-35", "--goal", "测试 MCP 自进化"]).status, 0);
+
+    const child = spawn(process.execPath, [CLI_JS, "mcp", "serve"], {
+      cwd: dir,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stderrText = "";
+    child.stderr.on("data", (d) => {
+      stderrText += d;
+    });
+
+    const pending = new Map();
+    let lineBuf = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      lineBuf += chunk;
+      let idx;
+      while ((idx = lineBuf.indexOf("\n")) !== -1) {
+        const raw = lineBuf.slice(0, idx).trim();
+        lineBuf = lineBuf.slice(idx + 1);
+        if (!raw) continue;
+        const msg = JSON.parse(raw);
+        if (msg.id !== undefined && pending.has(msg.id)) {
+          pending.get(msg.id)(msg);
+          pending.delete(msg.id);
+        }
+      }
+    });
+
+    function rpcCall(id, method, params = {}) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`T35 MCP 超时: id=${id} method=${method} stderr=${stderrText}`));
+        }, 10000);
+        pending.set(id, (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      });
+    }
+
+    try {
+      const initMsg = await rpcCall(1, "initialize", { protocolVersion: "2024-11-05" });
+      assert.equal(initMsg.result.serverInfo.version, "1.2.0");
+
+      const toolsMsg = await rpcCall(2, "tools/list", {});
+      assert.ok(toolsMsg.result.tools.some((t) => t.name === "awp_evolve"));
+
+      const sRes = await rpcCall(3, "tools/call", {
+        name: "awp_evolve",
+        arguments: {
+          target: dir,
+          home: fakeHome,
+          action: "signal",
+          kind: "user.boundary",
+          scope: "src/pay",
+          summary: "支付逻辑禁止静默吞异常",
+        },
+      });
+      assert.equal(sRes.result.isError, false, sRes.result.content[0].text);
+
+      const rRes = await rpcCall(4, "tools/call", {
+        name: "awp_evolve",
+        arguments: { target: dir, home: fakeHome, action: "reflect" },
+      });
+      assert.equal(rRes.result.isError, false, rRes.result.content[0].text);
+      assert.equal(JSON.parse(rRes.result.content[0].text).createdCount, 1);
+
+      const evoRes = await rpcCall(5, "resources/read", { uri: "awp://evolution" });
+      assert.equal(JSON.parse(evoRes.result.contents[0].text).pendingProposalsCount, 1);
+
+      const exitPromise = new Promise((resolve) => child.on("close", (code) => resolve(code)));
+      child.stdin.end();
+      assert.equal(await exitPromise, 0);
+    } finally {
+      if (!child.killed) {
+        try {
+          child.kill();
+        } catch {
+          // Ignore cleanup error
+        }
+      }
+    }
+
+    // archive 静默反思附带 pendingProposalsCount
+    assert.equal(runNode(CLI_JS, ["task", "complete", "--target", dir]).status, 0);
+    const archRes = JSON.parse(runNode(ARCHIVE_JS, ["--target", dir, "--reset", "--json"]).stdout);
+    assert.equal(archRes.ok, true);
+    assert.ok(archRes.pendingProposalsCount >= 1);
+  });
+
+  // T36 启动自动检测版本与后台无感自动更新实测
+  test("T36 启动自动检测版本与后台无感自动更新实测", async () => {
+    const fakeHome = path.join(tmpRoot, "t36-home");
+    const fakeHome2 = path.join(tmpRoot, "t36-home2");
+    const projDir = path.join(tmpRoot, "t36-proj1");
+    const proj2Dir = path.join(tmpRoot, "t36-proj2");
+
+    // 现场打包一份完整 v9.9.9 发行 zip
+    const zipPath = path.join(tmpRoot, "t36-release-9.9.9.zip");
+    const skillSrcRoot = path.join(REPO_ROOT, ".agents", "skills", "awp");
+    const skillFiles = walkAllFiles(skillSrcRoot);
+    const zipEntries = [
+      {
+        name: "awp-9.9.9/package.json",
+        data: JSON.stringify({ name: "agent-workspace-protocol", version: "9.9.9" }, null, 2),
+      },
+    ];
+    for (const absFile of skillFiles) {
+      const rel = path.relative(skillSrcRoot, absFile).split(path.sep).join("/");
+      let data = fs.readFileSync(absFile);
+      if (rel === "scripts/_shared.mjs") {
+        const text = data
+          .toString("utf8")
+          .replace(/export const RUNTIME_VERSION = "[^"]+";/, 'export const RUNTIME_VERSION = "9.9.9";');
+        data = Buffer.from(text, "utf8");
+      }
+      zipEntries.push({
+        name: `awp-9.9.9/.agents/skills/awp/${rel}`,
+        data,
+      });
+    }
+    buildTestZip(zipPath, zipEntries);
+    const zipBuf = fs.readFileSync(zipPath);
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/package.json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ name: "agent-workspace-protocol", version: "9.9.9" }));
+        return;
+      }
+      if (req.url === "/archive.zip") {
+        res.writeHead(200, { "Content-Type": "application/zip", "Content-Length": zipBuf.length });
+        res.end(zipBuf);
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // 子场景 1：完整无损无感更新（项目内 + 全局副本），保留既有业务数据
+      assert.equal(runNode(INIT_JS, ["--target", projDir, "--copy-skill"]).status, 0);
+      assert.equal(runNode(CLI_JS, ["task", "start", "--target", projDir, "--id", "UPD-100", "--goal", "保留业务任务"]).status, 0);
+      fs.writeFileSync(path.join(projDir, ".awp", "memory", "biz.md"), "# 业务记忆\n\n必须保留的内容。\n", "utf8");
+
+      const chkOut = await spawnNodeAsync(CLI_JS, ["update", "check", "--source", baseUrl, "--home", fakeHome, "--json"]);
+      assert.equal(chkOut.status, 0, chkOut.stderr || chkOut.stdout);
+      const chkRes = JSON.parse(chkOut.stdout);
+      assert.equal(chkRes.ok, true);
+      assert.equal(chkRes.hasUpdate, true);
+      assert.equal(chkRes.latestVersion, "9.9.9");
+
+      const applyOut = await spawnNodeAsync(CLI_JS, [
+        "update",
+        "apply",
+        "--target",
+        projDir,
+        "--source",
+        baseUrl,
+        "--home",
+        fakeHome,
+        "--force",
+        "--json",
+      ]);
+      assert.equal(applyOut.status, 0, applyOut.stderr || applyOut.stdout);
+      const applyRes = JSON.parse(applyOut.stdout);
+      assert.equal(applyRes.ok, true);
+      assert.equal(applyRes.updated, true);
+      assert.equal(applyRes.toVersion, "9.9.9");
+      assert.equal(applyRes.projectUpgraded, true);
+      assert.equal(applyRes.globalSynced, true);
+
+      const projCli = path.join(projDir, ".agents", "skills", "awp", "scripts", "cli.mjs");
+      const globalCli = path.join(fakeHome, ".agents", "skills", "awp", "scripts", "cli.mjs");
+      assert.equal(runNode(projCli, ["--version"]).stdout.trim(), "9.9.9");
+      assert.equal(runNode(globalCli, ["--version"]).stdout.trim(), "9.9.9");
+      assert.ok(fs.readFileSync(path.join(projDir, ".awp", "TASK.md"), "utf8").includes("UPD-100"));
+      assert.ok(fs.readFileSync(path.join(projDir, ".awp", "memory", "biz.md"), "utf8").includes("必须保留的内容"));
+
+      // 子场景 2：SessionStart 冷启动非阻塞触发后台更新 + 一次性通知消费
+      assert.equal(runNode(INIT_JS, ["--target", proj2Dir, "--copy-skill"]).status, 0);
+      const autoEnv = {
+        ...process.env,
+        AWP_AUTO_UPDATE: "1",
+        AWP_UPDATE_SOURCE: baseUrl,
+        AWP_UPDATE_CHECK_INTERVAL_MS: "0",
+      };
+      const ss1 = await spawnNodeAsync(
+        CLI_JS,
+        ["hooks", "run", "session-start", "--target", proj2Dir, "--home", fakeHome2, "--json"],
+        { env: autoEnv },
+      );
+      assert.equal(ss1.status, 0, ss1.stderr || ss1.stdout);
+      const ss1Json = JSON.parse(ss1.stdout);
+      assert.equal(ss1Json.autoUpdateTriggered, true);
+
+      const proj2Cli = path.join(proj2Dir, ".agents", "skills", "awp", "scripts", "cli.mjs");
+      const stateFile2 = path.join(fakeHome2, ".awp", "update-state.json");
+      let upgradedTo999 = false;
+      for (let i = 0; i < 40; i++) {
+        await sleep(250);
+        const verRes = await spawnNodeAsync(proj2Cli, ["--version"]);
+        if (verRes.status === 0 && verRes.stdout.trim() === "9.9.9" && fs.existsSync(stateFile2)) {
+          try {
+            const st = JSON.parse(fs.readFileSync(stateFile2, "utf8"));
+            if (st.lastUpdatedTo === "9.9.9") {
+              upgradedTo999 = true;
+              break;
+            }
+          } catch {
+            // Wait for flush
+          }
+        }
+      }
+      assert.equal(upgradedTo999, true, "后台脱离式更新未在预期时间内完成");
+
+      const ss2 = JSON.parse(
+        runNode(CLI_JS, ["hooks", "run", "session-start", "--target", proj2Dir, "--home", fakeHome2, "--json"], {
+          env: { ...process.env, AWP_AUTO_UPDATE: "0" },
+        }).stdout,
+      );
+      assert.ok(ss2.updateNotice && ss2.updateNotice.includes("v9.9.9"));
+      assert.ok(ss2.additionalContext.includes("[AWP Auto-Update]"));
+
+      // 通知已消费，下次不再重复显示
+      const ss3 = JSON.parse(
+        runNode(CLI_JS, ["hooks", "run", "session-start", "--target", proj2Dir, "--home", fakeHome2, "--json"], {
+          env: { ...process.env, AWP_AUTO_UPDATE: "0" },
+        }).stdout,
+      );
+      assert.equal(ss3.updateNotice, null);
+
+      // 子场景 3：源仓库防自覆盖 + 开关关闭 + 断网静默不崩溃
+      const srcSkip = JSON.parse(
+        (
+          await spawnNodeAsync(
+            CLI_JS,
+            ["update", "apply", "--target", REPO_ROOT, "--source", baseUrl, "--home", fakeHome, "--json"],
+            { env: autoEnv },
+          )
+        ).stdout,
+      );
+      assert.equal(srcSkip.skipped, "source-repo");
+
+      assert.equal(runNode(CLI_JS, ["update", "off", "--home", fakeHome2]).status, 0);
+      const disabledSs = JSON.parse(
+        (
+          await spawnNodeAsync(
+            CLI_JS,
+            ["hooks", "run", "session-start", "--target", proj2Dir, "--home", fakeHome2, "--json"],
+            { env: autoEnv },
+          )
+        ).stdout,
+      );
+      assert.equal(disabledSs.autoUpdateTriggered, false);
+      assert.equal(runNode(CLI_JS, ["update", "on", "--home", fakeHome2]).status, 0);
+
+      // 不可达端口静默处理，不抛错、不污染输出
+      const silentFail = await spawnNodeAsync(
+        CLI_JS,
+        ["update", "apply", "--target", projDir, "--source", "http://127.0.0.1:1", "--home", fakeHome, "--timeout", "400", "--force", "--silent"],
+        { env: autoEnv },
+      );
+      assert.equal(silentFail.status, 0);
+    } finally {
+      server.close();
     }
   });
 

@@ -4,7 +4,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs } from "./_shared.mjs";
+import { getChangedCodeFiles, parseArgs } from "./_shared.mjs";
+import { recordSignal } from "./evolve.mjs";
 
 const REF_PREFIX = "refs/awp/checkpoints/";
 
@@ -204,6 +205,21 @@ function restoreShadowCheckpoint(targetRoot, opts) {
   if (snapSet.size > 0) {
     runGit(targetRoot, ["checkout", targetCp.ref, "--", "."]);
     runGit(targetRoot, ["reset", "-q", "HEAD"]);
+  }
+
+  try {
+    if (fs.existsSync(path.join(targetRoot, ".awp", "workspace.json"))) {
+      const affected = [...new Set([...workFiles, ...snapSet])].filter(
+        (f) => f && f !== ".awp" && !f.startsWith(".awp/"),
+      );
+      recordSignal(targetRoot, {
+        kind: "checkpoint.restore",
+        files: affected.slice(0, 20),
+        summary: `回滚至快照 ${targetCp.id}`,
+      });
+    }
+  } catch {
+    // Silent signal hook failure
   }
 
   return {

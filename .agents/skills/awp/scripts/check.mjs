@@ -116,6 +116,9 @@ function main() {
       } else {
         info.autopilot = ws.autopilot !== false;
       }
+      if (ws.autoUpdate !== undefined && typeof ws.autoUpdate !== "boolean") {
+        errors.push(`workspace.json autoUpdate 必须为布尔值，实际为 ${typeof ws.autoUpdate}`);
+      }
       if (
         ws.safetyGates !== undefined &&
         (!Array.isArray(ws.safetyGates) || ws.safetyGates.some((g) => typeof g !== "string"))
@@ -193,7 +196,12 @@ function main() {
       }
     }
   }
-  for (const jsonlRel of [".awp/journal.jsonl", ".awp/dead-ends.jsonl"]) {
+  for (const jsonlRel of [
+    ".awp/journal.jsonl",
+    ".awp/dead-ends.jsonl",
+    ".awp/evolution/signals.jsonl",
+    ".awp/evolution/proposals.jsonl",
+  ]) {
     const jPath = path.join(targetRoot, jsonlRel);
     const jStat = lstatSafe(jPath);
     if (jStat) {
@@ -204,6 +212,21 @@ function main() {
           readJsonl(jPath);
         } catch (err) {
           errors.push(err.message);
+        }
+      }
+    }
+  }
+  for (const evoJsonRel of [".awp/evolution/metrics.json", ".awp/evolution/acks.json"]) {
+    const ePath = path.join(targetRoot, evoJsonRel);
+    const eStat = lstatSafe(ePath);
+    if (eStat) {
+      if (eStat.isSymbolicLink() || !eStat.isFile()) {
+        errors.push(`受管文件为符号链接或非普通文件: ${evoJsonRel}`);
+      } else {
+        try {
+          JSON.parse(readFileBufferChecked(ePath).text);
+        } catch (err) {
+          errors.push(`${evoJsonRel} 不是合法 JSON: ${err.message}`);
         }
       }
     }

@@ -87,6 +87,12 @@ function checkWorkspacePreconditions(targetRoot, adoptPartial) {
         reason: `workspace.json autopilot 必须为布尔值（当前为 ${typeof parsed.autopilot}），已进入只读排查。`,
       };
     }
+    if (parsed.autoUpdate !== undefined && typeof parsed.autoUpdate !== "boolean") {
+      return {
+        ok: false,
+        reason: `workspace.json autoUpdate 必须为布尔值（当前为 ${typeof parsed.autoUpdate}），已进入只读排查。`,
+      };
+    }
     if (
       parsed.safetyGates !== undefined &&
       (!Array.isArray(parsed.safetyGates) || parsed.safetyGates.some((g) => typeof g !== "string"))

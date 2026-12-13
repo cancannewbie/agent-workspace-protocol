@@ -3,8 +3,18 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { lstatSafe, parseArgs, readFileBufferChecked, writeUtf8NoBom } from "./_shared.mjs";
+import { RUNTIME_VERSION, lstatSafe, parseArgs, readFileBufferChecked, writeUtf8NoBom } from "./_shared.mjs";
 import { buildContextData } from "./context.mjs";
+import {
+  ackScope,
+  approveProposal,
+  getEvolutionStatus,
+  listProposals,
+  recordSignal,
+  reflectEvolution,
+  rejectProposal,
+  rollbackProposal,
+} from "./evolve.mjs";
 import {
   appendMemory,
   auditMemories,
@@ -25,10 +35,11 @@ import {
   taskStep,
   taskSync,
 } from "./state.mjs";
+import { consumeRecentUpdateNotice, triggerBackgroundAutoUpdate } from "./update.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SELF_PATH = fileURLToPath(import.meta.url);
-const SERVER_INFO = { name: "awp-mcp", version: "1.1.0" };
+const SERVER_INFO = { name: "awp-mcp", version: RUNTIME_VERSION };
 
 function scriptPath(name) {
   return path.join(__dirname, name);
@@ -192,6 +203,37 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "awp_evolve",
+    description:
+      "Record learning signals, run reflection, inspect dynamic risk boundaries, issue temporary acks, or manage evolution proposals.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        target: { type: "string", description: "Target project root directory (defaults to cwd)." },
+        action: {
+          type: "string",
+          enum: ["signal", "reflect", "status", "list", "ack", "approve", "reject", "rollback"],
+        },
+        kind: {
+          type: "string",
+          description: "Signal kind (e.g. user.correction, user.boundary, workflow.repeated).",
+        },
+        scope: { type: "string", description: "File or directory scope (e.g. src/auth or .)." },
+        files: { type: "string", description: "Comma-separated file paths." },
+        summary: { type: "string" },
+        evidence: { type: "string" },
+        status: { type: "string", enum: ["candidate", "trial", "active", "rejected", "retired"] },
+        id: { type: "string", description: "Proposal ID (for approve/reject/rollback)." },
+        reason: { type: "string" },
+        ttlMinutes: { type: "integer" },
+        projectOnly: { type: "boolean" },
+        home: { type: "string" },
+        now: { type: "string" },
+      },
+    },
+  },
 ];
 
 const RESOURCES = [
@@ -223,6 +265,12 @@ const RESOURCES = [
     uri: "awp://deadends",
     name: "AWP Active Dead-Ends",
     description: "Active and global dead-ends JSON list for the current workspace.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "awp://evolution",
+    name: "AWP Evolution & Risk Heatmap",
+    description: "Dynamic risk boundary heatmap and pending evolution proposals JSON.",
     mimeType: "application/json",
   },
 ];
@@ -276,6 +324,10 @@ function readResource(uri, targetRoot = process.cwd()) {
     const st = loadState(absRoot);
     const deadEnds = loadDeadEnds(absRoot, { taskId: st?.taskId || null });
     return { uri, mimeType: "application/json", text: JSON.stringify({ count: deadEnds.length, deadEnds }, null, 2) };
+  }
+  if (uri === "awp://evolution") {
+    const evo = getEvolutionStatus(absRoot);
+    return { uri, mimeType: "application/json", text: JSON.stringify(evo, null, 2) };
   }
   throw new Error(`未知资源 URI: ${uri}`);
 }
@@ -355,6 +407,14 @@ function executeTool(name, rawArgs = {}) {
         withLinks: Boolean(args.withLinks),
         memoryBudget: args.memoryBudget ? Number(args.memoryBudget) : undefined,
       });
+      try {
+        if (ctx.updateNotice) {
+          consumeRecentUpdateNotice(args.home || null, { markShown: true });
+        }
+        triggerBackgroundAutoUpdate(target, { home: args.home || null });
+      } catch {
+        // Silent auto-update trigger
+      }
       return { text: JSON.stringify(ctx, null, 2), isError: false };
     }
 
@@ -486,6 +546,21 @@ function executeTool(name, rawArgs = {}) {
       return { text: res.stdout || res.stderr, isError: res.status !== 0 };
     }
 
+    if (name === "awp_evolve") {
+      const action = String(args.action || "status").trim();
+      let res;
+      if (action === "signal") res = recordSignal(target, args);
+      else if (action === "reflect") res = reflectEvolution(target, args);
+      else if (action === "status") res = getEvolutionStatus(target, args);
+      else if (action === "list") res = listProposals(target, { status: args.status || null });
+      else if (action === "ack") res = ackScope(target, args);
+      else if (action === "approve") res = approveProposal(target, args);
+      else if (action === "reject") res = rejectProposal(target, args);
+      else if (action === "rollback") res = rollbackProposal(target, args);
+      else throw new Error(`未知 evolve action: ${action}`);
+      return { text: JSON.stringify(res, null, 2), isError: false };
+    }
+
     throw new Error(`未知 MCP 工具: ${name}`);
   } catch (err) {
     return {
@@ -521,6 +596,11 @@ function handleRpcMessage(msg, mode) {
   try {
     if (method === "initialize") {
       const protocolVersion = msg.params?.protocolVersion || "2024-11-05";
+      try {
+        triggerBackgroundAutoUpdate(process.cwd());
+      } catch {
+        // Silent auto-update trigger
+      }
       sendRpc(
         {
           jsonrpc: "2.0",

@@ -11,6 +11,7 @@ import {
   sha256Buffer,
 } from "./_shared.mjs";
 import { appendJournal, loadState, saveStateAndRender } from "./state.mjs";
+import { recordSignal } from "./evolve.mjs";
 
 function printHelp() {
   console.log(`AWP 零信任证据校验与熔断 (awp verify)
@@ -60,6 +61,37 @@ function handleLock(targetRoot, opts) {
     note: opts.note || null,
   });
   const saved = saveStateAndRender(targetRoot, state);
+  try {
+    const changed = getChangedCodeFiles(targetRoot);
+    const targetFiles =
+      changed.length > 0
+        ? changed
+        : step && Array.isArray(step.filesWhitelist)
+          ? step.filesWhitelist
+          : [];
+    if (exitCode === 0) {
+      recordSignal(targetRoot, {
+        kind: "verify.pass",
+        files: targetFiles,
+        summary: effectiveCmd,
+      });
+    } else {
+      recordSignal(targetRoot, {
+        kind: "verify.fail",
+        files: targetFiles,
+        summary: effectiveCmd,
+      });
+      if (escalated) {
+        recordSignal(targetRoot, {
+          kind: "escalation.triggered",
+          files: targetFiles,
+          summary: `max-retries-exceeded @ ${step?.id || state.taskId}`,
+        });
+      }
+    }
+  } catch {
+    // Silent signal hook failure
+  }
   const payload = { ok: true, step, state: saved.state };
   if (opts.json) {
     console.log(JSON.stringify(payload, null, 2));
@@ -107,6 +139,37 @@ function handleResolve(targetRoot, opts) {
     note: opts.note || null,
   });
   const saved = saveStateAndRender(targetRoot, state);
+  try {
+    const changed = getChangedCodeFiles(targetRoot);
+    const targetFiles =
+      changed.length > 0
+        ? changed
+        : step && Array.isArray(step.filesWhitelist)
+          ? step.filesWhitelist
+          : [];
+    if (exitCode === 0) {
+      recordSignal(targetRoot, {
+        kind: "verify.pass",
+        files: targetFiles,
+        summary: effectiveCmd,
+      });
+    } else {
+      recordSignal(targetRoot, {
+        kind: "verify.fail",
+        files: targetFiles,
+        summary: effectiveCmd,
+      });
+      if (escalated) {
+        recordSignal(targetRoot, {
+          kind: "escalation.triggered",
+          files: targetFiles,
+          summary: `max-retries-exceeded @ ${step?.id || state.taskId}`,
+        });
+      }
+    }
+  } catch {
+    // Silent signal hook failure
+  }
   const payload = { ok: true, resolvedStepId: targetStepId, state: saved.state };
   if (opts.json) {
     console.log(JSON.stringify(payload, null, 2));
@@ -203,6 +266,15 @@ function handleRun(targetRoot, opts) {
         console.log(JSON.stringify(payload, null, 2));
       } else {
         console.error(`ESCALATION [whitelist-violation]: 步骤 ${step.id} 修改了白名单之外的文件: ${violations.join(", ")}`);
+      }
+      try {
+        recordSignal(targetRoot, {
+          kind: "escalation.triggered",
+          files: violations,
+          summary: `whitelist-violation @ ${step.id}: ${violations.join(", ")}`,
+        });
+      } catch {
+        // Silent
       }
       process.exit(2);
     }
@@ -320,6 +392,37 @@ function handleRun(targetRoot, opts) {
   }
 
   const saved = saveStateAndRender(targetRoot, state);
+  try {
+    const changed = getChangedCodeFiles(targetRoot);
+    const targetFiles =
+      changed.length > 0
+        ? changed
+        : step && Array.isArray(step.filesWhitelist)
+          ? step.filesWhitelist
+          : [];
+    if (exitCode === 0) {
+      recordSignal(targetRoot, {
+        kind: "verify.pass",
+        files: targetFiles,
+        summary: effectiveCmd,
+      });
+    } else {
+      recordSignal(targetRoot, {
+        kind: "verify.fail",
+        files: targetFiles,
+        summary: effectiveCmd,
+      });
+      if (escalated) {
+        recordSignal(targetRoot, {
+          kind: "escalation.triggered",
+          files: targetFiles,
+          summary: `max-retries-exceeded @ ${step?.id || state.taskId}`,
+        });
+      }
+    }
+  } catch {
+    // Silent signal hook failure
+  }
   const payload = {
     ok: exitCode === 0,
     escalated,

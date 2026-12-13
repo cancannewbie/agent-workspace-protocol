@@ -11,8 +11,10 @@ import {
   readFileBufferChecked,
 } from "./_shared.mjs";
 import { auditMemories, recallMemoriesWithBudget } from "./memory.mjs";
+import { getEvolutionStatus } from "./evolve.mjs";
 import { inspectWorkspaceSummary, readUserProfile } from "./profile.mjs";
 import { computeEffectiveVerifications, loadDeadEnds, loadState } from "./state.mjs";
+import { consumeRecentUpdateNotice, triggerBackgroundAutoUpdate } from "./update.mjs";
 
 const INDEX_MAX_LINES = 200;
 const DEFAULT_MEMORY_BUDGET = 4000;
@@ -186,6 +188,23 @@ export function buildContextData(targetRoot, opts = {}) {
       }
     : null;
 
+  let evolutionSummary = null;
+  try {
+    const evoDir = path.join(absTarget, ".awp", "evolution");
+    if (fs.existsSync(evoDir)) {
+      const evo = getEvolutionStatus(absTarget, { home: opts.home || null });
+      if (evo.highRiskScopes.length > 0 || evo.pendingProposalsCount > 0) {
+        evolutionSummary = {
+          highRiskScopes: evo.highRiskScopes,
+          pendingProposalsCount: evo.pendingProposalsCount,
+          activeProposalsCount: evo.activeProposalsCount,
+        };
+      }
+    }
+  } catch {
+    evolutionSummary = null;
+  }
+
   const sections = {
     static: {
       projectId: workspace.projectId || null,
@@ -206,10 +225,18 @@ export function buildContextData(targetRoot, opts = {}) {
       staleVerifications,
       suspectMemories,
       recalledMemories,
+      evolutionSummary,
       git,
       linkedWorkspaces,
     },
   };
+
+  let updateNotice = null;
+  try {
+    updateNotice = consumeRecentUpdateNotice(opts.home || null, { markShown: false });
+  } catch {
+    updateNotice = null;
+  }
 
   return {
     ok: true,
@@ -235,6 +262,8 @@ export function buildContextData(targetRoot, opts = {}) {
     deadEnds,
     escalation,
     staleVerifications,
+    evolutionSummary,
+    updateNotice,
     stateSummary,
     userProfile,
     linkedWorkspaces,
@@ -262,6 +291,9 @@ function formatContextText(payload, { cacheFriendly = false } = {}) {
     lines.push(`AWP Context (${payload.projectId || "未知"})`);
   }
 
+  if (payload.updateNotice) {
+    lines.push(`[AWP Auto-Update] ${payload.updateNotice}`);
+  }
   if (payload.escalation) {
     lines.push(
       `[ESCALATION 熔断挂起 · 需高阶智能体介入] reason=${payload.escalation.reason}, step=${payload.escalation.stepId || "无"} -> 排查后运行 awp verify resolve`,
@@ -283,6 +315,18 @@ function formatContextText(payload, { cacheFriendly = false } = {}) {
     lines.push(`[MEMORY-SUSPECT 记忆疑似过期 · 锚定代码已变更] (${payload.suspectMemories.length} 条):`);
     for (const sm of payload.suspectMemories) {
       lines.push(`  * ${sm.relPath}: ${sm.issues.map((i) => `${i.anchor}(${i.reason})`).join(", ")}`);
+    }
+  }
+  if (payload.evolutionSummary) {
+    if (payload.evolutionSummary.highRiskScopes.length > 0) {
+      lines.push(
+        `[EVOLUTION 高风险目录] ${payload.evolutionSummary.highRiskScopes.map((s) => `${s.scope}(${s.level}:${s.score})`).join(", ")}`,
+      );
+    }
+    if (payload.evolutionSummary.pendingProposalsCount > 0) {
+      lines.push(
+        `[EVOLUTION 待审提案] 共 ${payload.evolutionSummary.pendingProposalsCount} 条（运行 awp evolve list 审阅）`,
+      );
     }
   }
 
@@ -339,6 +383,10 @@ function main() {
       withLinks: Boolean(opts["with-links"]),
       memoryBudget: opts["memory-budget"] ? Number(opts["memory-budget"]) : DEFAULT_MEMORY_BUDGET,
     });
+    if (payload.updateNotice) {
+      consumeRecentUpdateNotice(opts.home || null, { markShown: true });
+    }
+    triggerBackgroundAutoUpdate(targetRoot, { home: opts.home || null });
   } catch (err) {
     if (opts.json) {
       console.log(JSON.stringify({ ok: false, error: err.message }, null, 2));
